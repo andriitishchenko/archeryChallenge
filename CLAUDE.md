@@ -24,6 +24,7 @@ These instructions apply to coding and review agents working in this repository.
 
 ## Documentation and behavior records
 
+- Write all project documentation in English and follow ASD-STE100 as defined in `AGENTS.md`. Apply this rule to this file and to every new or changed project document.
 - Follow the documentation process in `AGENTS.md`. Component behavior and regression scenarios are recorded in `DOCS/behavior/`; `FUNCTIONAL_NOTES.md` indexes their current status. Read the relevant record before changing or removing existing behavior.
 - Record expected behavior before a bug fix or feature implementation. After work, update status, regression coverage, and remaining limits using code and test evidence.
 - Keep verified behavior factual and concise, using `Trigger → automatic behavior → result/guard` for automatic flows. Treat persistence, recovery, notifications, validation, events, state transitions, and fallback paths as behavior.
