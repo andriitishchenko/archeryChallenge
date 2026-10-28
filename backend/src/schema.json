@@ -1,0 +1,651 @@
+{
+  "sqlite": [
+    "CREATE TABLE schema_version (\n\tid INTEGER NOT NULL, \n\tversion INTEGER NOT NULL, \n\tPRIMARY KEY (id)\n)",
+    "CREATE TABLE users (\n\tid VARCHAR NOT NULL, \n\temail VARCHAR, \n\thashed_password VARCHAR, \n\tis_guest BOOLEAN, \n\tcreated_at DATETIME, \n\tlast_seen DATETIME, \n\tPRIMARY KEY (id)\n)",
+    "CREATE UNIQUE INDEX ix_users_email ON users (email)",
+    "CREATE TABLE challenges (\n\tid VARCHAR NOT NULL, \n\tcreator_id VARCHAR NOT NULL, \n\tparent_id VARCHAR, \n\tchallenge_kind VARCHAR(8) NOT NULL, \n\tmatch_type VARCHAR(9) NOT NULL, \n\tdiscipline VARCHAR(7) NOT NULL, \n\tscoring VARCHAR(5) NOT NULL, \n\tdistance VARCHAR(8) NOT NULL, \n\tarrow_count INTEGER, \n\tinvite_message TEXT, \n\tdeadline DATETIME, \n\tis_private BOOLEAN, \n\tis_active BOOLEAN, \n\tcreated_at DATETIME, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(creator_id) REFERENCES users (id), \n\tFOREIGN KEY(parent_id) REFERENCES challenges (id)\n)",
+    "CREATE INDEX ix_challenges_active_public ON challenges (is_active, is_private)",
+    "CREATE INDEX ix_challenges_created_at ON challenges (created_at)",
+    "CREATE INDEX ix_challenges_creator_id ON challenges (creator_id)",
+    "CREATE INDEX ix_challenges_is_active ON challenges (is_active)",
+    "CREATE INDEX ix_challenges_is_private ON challenges (is_private)",
+    "CREATE INDEX ix_challenges_parent_id ON challenges (parent_id)",
+    "CREATE TABLE password_reset_tokens (\n\tid INTEGER NOT NULL, \n\tuser_id VARCHAR NOT NULL, \n\ttoken_hash VARCHAR(64) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\texpires_at DATETIME NOT NULL, \n\tused_at DATETIME, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
+    "CREATE UNIQUE INDEX ix_password_reset_tokens_token_hash ON password_reset_tokens (token_hash)",
+    "CREATE INDEX ix_password_reset_tokens_user_id ON password_reset_tokens (user_id)",
+    "CREATE TABLE profiles (\n\tuser_id VARCHAR NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tgender VARCHAR(6) NOT NULL, \n\tage VARCHAR(9) NOT NULL, \n\tbow_type VARCHAR(8) NOT NULL, \n\tskill_level VARCHAR(8) NOT NULL, \n\tcountry VARCHAR(64) NOT NULL, \n\tupdated_at DATETIME, \n\tPRIMARY KEY (user_id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
+    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at DATETIME, \n\tcompleted_at DATETIME, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
+    "CREATE INDEX ix_matches_challenge_id ON matches (challenge_id)",
+    "CREATE INDEX ix_matches_parent_match_id ON matches (parent_match_id)",
+    "CREATE INDEX ix_matches_status ON matches (status)",
+    "CREATE TABLE match_participants (\n\tid INTEGER NOT NULL, \n\tmatch_id VARCHAR NOT NULL, \n\tuser_id VARCHAR NOT NULL, \n\tis_creator BOOLEAN, \n\tis_bot BOOLEAN, \n\tfinal_score INTEGER, \n\tresult VARCHAR(7), \n\tsubmitted_at DATETIME, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(match_id) REFERENCES matches (id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
+    "CREATE INDEX ix_match_participants_match_id ON match_participants (match_id)",
+    "CREATE INDEX ix_match_participants_user_id ON match_participants (user_id)",
+    "CREATE INDEX ix_mp_match_user ON match_participants (match_id, user_id)",
+    "CREATE TABLE arrow_scores (\n\tid INTEGER NOT NULL, \n\tparticipant_id INTEGER NOT NULL, \n\tarrow_index INTEGER NOT NULL, \n\tvalue INTEGER NOT NULL, \n\tset_number INTEGER, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(participant_id) REFERENCES match_participants (id)\n)",
+    "CREATE INDEX ix_arrow_scores_participant_id ON arrow_scores (participant_id)",
+    "CREATE INDEX ix_arrows_participant_set ON arrow_scores (participant_id, set_number)"
+  ],
+  "postgres": [
+    "CREATE TYPE genderenum AS ENUM ('male','female')",
+    "CREATE TYPE ageenum AS ENUM ('under18','age18_20','age21_49','age50plus')",
+    "CREATE TYPE bowtypeenum AS ENUM ('recurve','compound','barebow')",
+    "CREATE TYPE skilllevelenum AS ENUM ('beginner','skilled','master')",
+    "CREATE TYPE matchtypeenum AS ENUM ('live','scheduled')",
+    "CREATE TYPE disciplineenum AS ENUM ('target','indoor','field','three_d','clout','flight')",
+    "CREATE TYPE scoringenum AS ENUM ('total','sets')",
+    "CREATE TYPE challengekindenum AS ENUM ('normal','tiebreak','rematch')",
+    "CREATE TYPE matchresultenum AS ENUM ('win','loss','draw','pending')",
+    "CREATE TABLE schema_version (\n\tid INTEGER NOT NULL, \n\tversion INTEGER NOT NULL, \n\tPRIMARY KEY (id)\n)",
+    "CREATE TABLE users (\n\tid VARCHAR NOT NULL, \n\temail VARCHAR, \n\thashed_password VARCHAR, \n\tis_guest BOOLEAN, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tlast_seen TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (id)\n)",
+    "CREATE UNIQUE INDEX ix_users_email ON users (email)",
+    "CREATE TABLE challenges (\n\tid VARCHAR NOT NULL, \n\tcreator_id VARCHAR NOT NULL, \n\tparent_id VARCHAR, \n\tchallenge_kind challengekindenum NOT NULL, \n\tmatch_type matchtypeenum NOT NULL, \n\tdiscipline disciplineenum NOT NULL, \n\tscoring scoringenum NOT NULL, \n\tdistance VARCHAR(8) NOT NULL, \n\tarrow_count INTEGER, \n\tinvite_message TEXT, \n\tdeadline TIMESTAMP WITHOUT TIME ZONE, \n\tis_private BOOLEAN, \n\tis_active BOOLEAN, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(creator_id) REFERENCES users (id), \n\tFOREIGN KEY(parent_id) REFERENCES challenges (id)\n)",
+    "CREATE INDEX ix_challenges_active_public ON challenges (is_active, is_private)",
+    "CREATE INDEX ix_challenges_created_at ON challenges (created_at)",
+    "CREATE INDEX ix_challenges_creator_id ON challenges (creator_id)",
+    "CREATE INDEX ix_challenges_is_active ON challenges (is_active)",
+    "CREATE INDEX ix_challenges_is_private ON challenges (is_private)",
+    "CREATE INDEX ix_challenges_parent_id ON challenges (parent_id)",
+    "CREATE TABLE password_reset_tokens (\n\tid SERIAL NOT NULL, \n\tuser_id VARCHAR NOT NULL, \n\ttoken_hash VARCHAR(64) NOT NULL, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, \n\texpires_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, \n\tused_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
+    "CREATE UNIQUE INDEX ix_password_reset_tokens_token_hash ON password_reset_tokens (token_hash)",
+    "CREATE INDEX ix_password_reset_tokens_user_id ON password_reset_tokens (user_id)",
+    "CREATE TABLE profiles (\n\tuser_id VARCHAR NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tgender genderenum NOT NULL, \n\tage ageenum NOT NULL, \n\tbow_type bowtypeenum NOT NULL, \n\tskill_level skilllevelenum NOT NULL, \n\tcountry VARCHAR(64) NOT NULL, \n\tupdated_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (user_id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
+    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tcompleted_at TIMESTAMP WITHOUT TIME ZONE, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
+    "CREATE INDEX ix_matches_challenge_id ON matches (challenge_id)",
+    "CREATE INDEX ix_matches_parent_match_id ON matches (parent_match_id)",
+    "CREATE INDEX ix_matches_status ON matches (status)",
+    "CREATE TABLE match_participants (\n\tid SERIAL NOT NULL, \n\tmatch_id VARCHAR NOT NULL, \n\tuser_id VARCHAR NOT NULL, \n\tis_creator BOOLEAN, \n\tis_bot BOOLEAN, \n\tfinal_score INTEGER, \n\tresult matchresultenum, \n\tsubmitted_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(match_id) REFERENCES matches (id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
+    "CREATE INDEX ix_match_participants_match_id ON match_participants (match_id)",
+    "CREATE INDEX ix_match_participants_user_id ON match_participants (user_id)",
+    "CREATE INDEX ix_mp_match_user ON match_participants (match_id, user_id)",
+    "CREATE TABLE arrow_scores (\n\tid SERIAL NOT NULL, \n\tparticipant_id INTEGER NOT NULL, \n\tarrow_index INTEGER NOT NULL, \n\tvalue INTEGER NOT NULL, \n\tset_number INTEGER, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(participant_id) REFERENCES match_participants (id)\n)",
+    "CREATE INDEX ix_arrow_scores_participant_id ON arrow_scores (participant_id)",
+    "CREATE INDEX ix_arrows_participant_set ON arrow_scores (participant_id, set_number)"
+  ],
+  "tables": {
+    "schema_version": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "INTEGER"
+        },
+        {
+          "name": "version",
+          "nullable": false,
+          "pk": false,
+          "type": "INTEGER"
+        }
+      ],
+      "indexes": [],
+      "foreignKeys": []
+    },
+    "users": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "email",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "hashed_password",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "is_guest",
+          "nullable": true,
+          "pk": false,
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "created_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "last_seen",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_users_email",
+          "columns": [
+            "email"
+          ],
+          "unique": true
+        }
+      ],
+      "foreignKeys": []
+    },
+    "challenges": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "creator_id",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "parent_id",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "challenge_kind",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(8)"
+        },
+        {
+          "name": "match_type",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(9)"
+        },
+        {
+          "name": "discipline",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(7)"
+        },
+        {
+          "name": "scoring",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(5)"
+        },
+        {
+          "name": "distance",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(8)"
+        },
+        {
+          "name": "arrow_count",
+          "nullable": true,
+          "pk": false,
+          "type": "INTEGER"
+        },
+        {
+          "name": "invite_message",
+          "nullable": true,
+          "pk": false,
+          "type": "TEXT"
+        },
+        {
+          "name": "deadline",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "is_private",
+          "nullable": true,
+          "pk": false,
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "is_active",
+          "nullable": true,
+          "pk": false,
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "created_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_challenges_creator_id",
+          "columns": [
+            "creator_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_challenges_is_private",
+          "columns": [
+            "is_private"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_challenges_is_active",
+          "columns": [
+            "is_active"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_challenges_created_at",
+          "columns": [
+            "created_at"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_challenges_parent_id",
+          "columns": [
+            "parent_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_challenges_active_public",
+          "columns": [
+            "is_active",
+            "is_private"
+          ],
+          "unique": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "creator_id",
+          "table": "users",
+          "target": "id",
+          "ondelete": null
+        },
+        {
+          "column": "parent_id",
+          "table": "challenges",
+          "target": "id",
+          "ondelete": null
+        }
+      ]
+    },
+    "password_reset_tokens": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "INTEGER"
+        },
+        {
+          "name": "user_id",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "token_hash",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(64)"
+        },
+        {
+          "name": "created_at",
+          "nullable": false,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "expires_at",
+          "nullable": false,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "used_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_password_reset_tokens_token_hash",
+          "columns": [
+            "token_hash"
+          ],
+          "unique": true
+        },
+        {
+          "name": "ix_password_reset_tokens_user_id",
+          "columns": [
+            "user_id"
+          ],
+          "unique": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "user_id",
+          "table": "users",
+          "target": "id",
+          "ondelete": null
+        }
+      ]
+    },
+    "profiles": {
+      "columns": [
+        {
+          "name": "user_id",
+          "nullable": false,
+          "pk": true,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "name",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(64)"
+        },
+        {
+          "name": "gender",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(6)"
+        },
+        {
+          "name": "age",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(9)"
+        },
+        {
+          "name": "bow_type",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(8)"
+        },
+        {
+          "name": "skill_level",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(8)"
+        },
+        {
+          "name": "country",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR(64)"
+        },
+        {
+          "name": "updated_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        }
+      ],
+      "indexes": [],
+      "foreignKeys": [
+        {
+          "column": "user_id",
+          "table": "users",
+          "target": "id",
+          "ondelete": null
+        }
+      ]
+    },
+    "matches": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "challenge_id",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "parent_match_id",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "status",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "completed_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "first_to_act",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "rematch_status",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "rematch_proposed_by",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_matches_parent_match_id",
+          "columns": [
+            "parent_match_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_matches_challenge_id",
+          "columns": [
+            "challenge_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_matches_status",
+          "columns": [
+            "status"
+          ],
+          "unique": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "parent_match_id",
+          "table": "matches",
+          "target": "id",
+          "ondelete": "SET NULL"
+        },
+        {
+          "column": "challenge_id",
+          "table": "challenges",
+          "target": "id",
+          "ondelete": "SET NULL"
+        }
+      ]
+    },
+    "match_participants": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "INTEGER"
+        },
+        {
+          "name": "match_id",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "user_id",
+          "nullable": false,
+          "pk": false,
+          "type": "VARCHAR"
+        },
+        {
+          "name": "is_creator",
+          "nullable": true,
+          "pk": false,
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "is_bot",
+          "nullable": true,
+          "pk": false,
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "final_score",
+          "nullable": true,
+          "pk": false,
+          "type": "INTEGER"
+        },
+        {
+          "name": "result",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR(7)"
+        },
+        {
+          "name": "submitted_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_match_participants_user_id",
+          "columns": [
+            "user_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_match_participants_match_id",
+          "columns": [
+            "match_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_mp_match_user",
+          "columns": [
+            "match_id",
+            "user_id"
+          ],
+          "unique": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "user_id",
+          "table": "users",
+          "target": "id",
+          "ondelete": null
+        },
+        {
+          "column": "match_id",
+          "table": "matches",
+          "target": "id",
+          "ondelete": null
+        }
+      ]
+    },
+    "arrow_scores": {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "INTEGER"
+        },
+        {
+          "name": "participant_id",
+          "nullable": false,
+          "pk": false,
+          "type": "INTEGER"
+        },
+        {
+          "name": "arrow_index",
+          "nullable": false,
+          "pk": false,
+          "type": "INTEGER"
+        },
+        {
+          "name": "value",
+          "nullable": false,
+          "pk": false,
+          "type": "INTEGER"
+        },
+        {
+          "name": "set_number",
+          "nullable": true,
+          "pk": false,
+          "type": "INTEGER"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_arrow_scores_participant_id",
+          "columns": [
+            "participant_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_arrows_participant_set",
+          "columns": [
+            "participant_id",
+            "set_number"
+          ],
+          "unique": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "participant_id",
+          "table": "match_participants",
+          "target": "id",
+          "ondelete": null
+        }
+      ]
+    }
+  }
+}

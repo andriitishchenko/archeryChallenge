@@ -13,7 +13,7 @@
       <additional_frontend_config>Event-driven architecture via EventBus and shared STATE object.</additional_frontend_config>
     </frontend>
     <backend>
-      <runtime>FastAPI</runtime>
+      <runtime>Node.js with Express</runtime>
       <database>PostgreSQL (defaulting to SQLite during development)</database>
       <additional_backend_config>WebSockets for real-time updates; JWT for stateless authentication.</additional_backend_config>
     </backend>
@@ -25,7 +25,7 @@
 
   <prerequisites>
     <environment_setup>
-      Requires Python/FastAPI environment with SQLAlchemy/Pydantic dependencies. Local development uses SQLite; production must use PostgreSQL.
+      Requires Node.js 24.3 or later with the locked backend npm dependencies. Local development uses SQLite; production must use PostgreSQL.
     </environment_setup>
   </prerequisites>
 

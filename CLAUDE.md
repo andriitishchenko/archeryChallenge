@@ -55,29 +55,31 @@ For a manual server run:
 
 ```bash
 cd backend
-source venv/bin/activate
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+npm ci
+npm run migrate
+npm start
 ```
 
-Useful checks:
+Useful checks from the repository root:
 
 ```bash
-cd backend && source venv/bin/activate && python -m unittest discover -s tests -v
-cd ..
+npm test --prefix backend
 node --test frontend/tests/*.test.js
-python3 -m compileall backend
+npm run check --prefix backend
 git diff --check
 curl -fsS http://localhost:8000/health
 ```
 
-Before running Uvicorn directly, apply database revisions with `cd backend && alembic upgrade head`.
+`npm start` applies and checks the database schema before the listener starts. See the [backend test map](DOCS/backend-tests.md) for regression scope.
 
 Use browser automation when available for UI verification. If it is unavailable, use the health endpoint and targeted API checks, and state that UI verification was not run. Do not claim a feature is verified from static inspection alone.
 
 ## High-risk contracts
 
-- `backend/models/database.py` and `backend/migrations/`: Alembic is the schema authority; migration or version mismatches fail safely. Never add automatic database recreation or destructive downgrade behavior.
-- `backend/services/match.py`, `backend/services/tiebreak.py`, `backend/services/challenges.py`: shared match/tiebreak/challenge rules and serialization.
+- `backend/src/db.js`, `backend/src/migrate.js`, and `backend/src/schema.json`: SQL adapters and schema authority. Unknown schemas fail without data deletion.
+- `backend/src/domain.js`: shared match, sudden-death, rematch, challenge, and recovery rules. Events are sent after transaction commit.
+- `backend/src/realtime.js`: one user socket, persisted human matchmaking, and local bot fallback.
+- `backend/src/validation.js` and `backend/src/openapi.json`: runtime request validation and API field contract. Keep both in sync when fields change.
 - `frontend/js/core/state.js`: `STATE.activeMatches[matchId]` is the client registry for active matches; `STATE.matchState` aliases the current match.
 - `frontend/js/core/event-bus.js`: `EVENT_TYPES` is the cross-module event contract.
 - `frontend/index.html`: classic scripts depend on their declared load order; preserve it when adding scripts.

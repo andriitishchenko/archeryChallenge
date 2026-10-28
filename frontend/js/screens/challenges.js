@@ -39,7 +39,7 @@ EventBus.on(EVENT_TYPES.WS_MM_STATUS, ({ message }) => {
   if (statusEl) statusEl.innerHTML = `<span class="spinner"></span> ${escHtml(message)}`;
 });
 
-EventBus.on(EVENT_TYPES.WS_MM_MATCHED, ({ match_id, opponent, is_bot }) => {
+EventBus.on(EVENT_TYPES.WS_MM_MATCHED, ({ match_id, opponent, is_bot, scoring, arrow_count, distance }) => {
   // Ignore late duplicate responses after this request already produced a
   // match or switched to the local fallback.
   if (!_matchmakingPending) return;
@@ -50,12 +50,12 @@ EventBus.on(EVENT_TYPES.WS_MM_MATCHED, ({ match_id, opponent, is_bot }) => {
   if (btn) { btn.disabled = false; btn.textContent = 'Find Opponent'; }
   const matchSettings = is_bot
     ? getBotMatchSettings()
-    : getQuickMatchSettings(opponent?.bow_type || opponent?.bowType);
+    : scoring ? { ...getQuickMatchSettings(opponent?.bow_type || opponent?.bowType), scoring, arrowCount: scoring === 'sets' ? 3 : arrow_count } : getQuickMatchSettings(opponent?.bow_type || opponent?.bowType);
   startMatch({
     id:         match_id,
     matchId:    match_id,
     name:       opponent?.name || 'Opponent',
-    distance:   STATE.profile?.preferredDist || '30m',
+    distance:   distance || STATE.profile?.preferredDist || '30m',
     ...matchSettings,
     skill_level: opponent?.skill_level,
     isBot:      is_bot === true,
