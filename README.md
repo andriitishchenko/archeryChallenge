@@ -49,7 +49,7 @@ npm start
 
 `npm start` also checks and applies migrations before it opens the listener. The default SQLite path is `backend/arrowmatch.db`. Relative SQLite paths resolve from `backend/`, independent of the shell directory. The Node.js SQLite module is built in; Node.js 24.3 can show its experimental-feature warning.
 
-For server deployment, run `./start_server.sh`. It uses the repository location by default. `APP_DIR` can select another backend directory. Server packages use shared storage under `${NODE_MODULES_ROOT:-$HOME/node_modules}/.arrowmatch/node_modules`; `backend/node_modules` is a symbolic link. Other sites keep their package versions. Move an existing real `backend/node_modules` directory into shared storage before the first server start. Local development and container installation remain separate. `IP` and `PORT` select the listener address and port. Defaults are `0.0.0.0` and `8000`. Use one server process.
+For server deployment, run `./start_server.sh`. It uses the repository location by default. `APP_DIR` can select another backend directory. Server packages use shared storage at `${NODE_MODULES_ROOT:-$HOME/node_modules}`; `backend/node_modules` is a symbolic link. Existing shared package versions are kept. Direct version conflicts stop installation. Before the first server start, `backend/node_modules` must be absent or a symbolic link. Local development and container installation remain separate. `IP` and `PORT` select the listener address and port. Defaults are `0.0.0.0` and `8000`. Use one server process.
 
 Production server access and release preparation are in [deployment](DOCS/deployment.md).
 
