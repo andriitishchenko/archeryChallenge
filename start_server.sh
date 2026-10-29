@@ -3,7 +3,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="${APP_DIR:-$SCRIPT_DIR/backend}"
 cd "$APP_DIR"
-npm ci --omit=dev --no-audit --no-fund
+bash "$APP_DIR/install-shared-deps.sh"
 npm run migrate
 export IP="${IP:-0.0.0.0}"
 export PORT="${PORT:-8000}"

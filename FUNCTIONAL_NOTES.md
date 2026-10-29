@@ -9,7 +9,7 @@ This index links to current [behavior records](DOCS/behavior/README.md). Planned
 | Total/set scoring, sudden death, forfeit, and inactivity | Implemented | [Matches](DOCS/behavior/matches.md) |
 | User sockets, stored human matchmaking, local bot fallback, and rematches | Implemented | [Realtime](DOCS/behavior/realtime.md) |
 | History, rating, achievements, and mobile presentation | Implemented | [Statistics and client](DOCS/behavior/stats-client.md) |
-| Node.js runtime, schema adoption, startup guards, and local server tests | Implemented | [Operations](DOCS/behavior/operations.md) |
+| Node.js runtime, shared server packages, schema adoption, startup guards, and local server tests | Implemented | [Operations](DOCS/behavior/operations.md) |
 | Scheduled start semantics | Partial | Joining starts the match immediately; see [challenges](DOCS/behavior/auth-challenges.md). |
 | Non-target disciplines | Partial | Enum values exist, but only `target` supports play; other joins fail with HTTP 501. |
 | Account deletion/reset | Planned | Requirement in [app_spec.txt](app_spec.txt); no route or UI flow. |
