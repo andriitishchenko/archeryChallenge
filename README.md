@@ -51,6 +51,8 @@ npm start
 
 For server deployment, run `./start_server.sh`. It uses the repository location by default. `APP_DIR` can select another backend directory. `IP` and `PORT` select the listener address and port. Defaults are `0.0.0.0` and `8000`. Use one server process.
 
+Production server access and release preparation are in [deployment](DOCS/deployment.md).
+
 Build the container from the repository root:
 
 ```bash
