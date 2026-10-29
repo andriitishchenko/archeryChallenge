@@ -6,7 +6,8 @@
 
 async function handleGuest() {
   try {
-    const data = await api('POST', '/api/guest', null, { skipAuth: true });
+    const data = await api('POST', '/api/guest', null, { skipAuth: true, allowOffline: true });
+    if (typeof _clearSession === 'function') _clearSession();
     if (data) {
       STATE.userId = data.user_id;
       STATE.user   = { isGuest: true, email: null };
@@ -38,6 +39,8 @@ async function handleLogin() {
   try {
     const data = await api('POST', '/api/auth/login',
       { email, password: pass }, { skipAuth: true });
+    if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
+    if (typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user   = { isGuest: data.is_guest, email };
     _storeTokens(data.access_token, data.refresh_token);
@@ -55,7 +58,9 @@ async function handleLogin() {
     showUI();
     WS.connect();
     EventBus.emit(EVENT_TYPES.APP_SESSION_READY, { userId: STATE.userId });
-    showScene('list-challenge');
+    const invite = new URLSearchParams(location.search).get('c');
+    if (invite && STATE.profile) handleChallengeLink(invite);
+    else showScene(STATE.profile ? 'list-challenge' : 'settings');
     showToast('Welcome back!', 'success');
   } catch (e) {
     showToast(e.message || 'Login failed', 'error');
@@ -67,12 +72,14 @@ async function handleRegister() {
   const pass  = document.getElementById('reg-password').value;
   if (!email || !pass) { showToast('Enter email and password', 'error'); return; }
   if (!validateEmail(email)) { showToast('Invalid email', 'error'); return; }
-  if (pass.length < 8) { showToast('Password min 8 characters', 'error'); return; }
+  if ([...pass].length < 8) { showToast('Password min 8 characters', 'error'); return; }
 
   try {
     const existingUserId = STATE.accessToken && STATE.userId ? STATE.userId : null;
     const data = await api('POST', '/api/auth/register',
       { email, password: pass, existing_user_id: existingUserId });
+    if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
+    if (STATE.userId !== data.user_id && typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user   = { isGuest: false, email };
     _storeTokens(data.access_token, data.refresh_token);
@@ -93,12 +100,14 @@ async function handleCreateAccount() {
   const pass  = document.getElementById('acc-password').value;
   if (!email || !pass) { showToast('Enter email and password', 'error'); return; }
   if (!validateEmail(email)) { showToast('Invalid email', 'error'); return; }
-  if (pass.length < 8) { showToast('Password min 8 chars', 'error'); return; }
+  if ([...pass].length < 8) { showToast('Password min 8 chars', 'error'); return; }
 
   try {
     const existingUserId = STATE.accessToken && STATE.userId ? STATE.userId : null;
     const data = await api('POST', '/api/auth/register',
       { email, password: pass, existing_user_id: existingUserId });
+    if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
+    if (STATE.userId !== data.user_id && typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user = { isGuest: false, email };
     _storeTokens(data.access_token, data.refresh_token);
@@ -158,7 +167,7 @@ async function handleResetPassword() {
   const password = document.getElementById('reset-password').value;
   const confirmation = document.getElementById('reset-password-confirm').value;
   if (!token) { showToast('Reset link is missing', 'error'); return; }
-  if (password.length < 8) { showToast('Password min 8 characters', 'error'); return; }
+  if ([...password].length < 8) { showToast('Password min 8 characters', 'error'); return; }
   if (password !== confirmation) { showToast('Passwords do not match', 'error'); return; }
 
   try {
@@ -180,7 +189,6 @@ async function handleResetPassword() {
 
 function handleLogout() {
   _clearSession();
-  localStorage.clear();
   location.reload();
 }
 

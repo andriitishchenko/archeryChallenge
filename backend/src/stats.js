@@ -8,7 +8,7 @@ export function roundEven(value, digits = 0) {
 }
 export async function ranking(domain, bow) {
   const rows = await domain.db.all(
-    "SELECT p.*,c.scoring,c.arrow_count FROM match_participants p JOIN matches m ON m.id=p.match_id JOIN challenges c ON c.id=m.challenge_id WHERE p.result!='pending' AND p.is_bot=? AND c.challenge_kind='normal' ORDER BY m.completed_at,m.created_at,p.submitted_at",
+    "SELECT p.*,c.scoring,c.arrow_count FROM match_participants p JOIN matches m ON m.id=p.match_id JOIN challenges c ON c.id=m.challenge_id WHERE p.result!='pending' AND m.status='complete' AND m.parent_match_id IS NULL AND p.is_bot=? AND c.challenge_kind='normal' ORDER BY m.completed_at,m.created_at,m.id,p.submitted_at",
     [false],
   );
   const stats = new Map();
@@ -71,7 +71,7 @@ export async function ranking(domain, bow) {
 }
 export async function history(domain, uid, limit) {
   const rows = await domain.db.all(
-    "SELECT p.* FROM match_participants p JOIN matches m ON m.id=p.match_id LEFT JOIN challenges c ON c.id=m.challenge_id WHERE p.user_id=? AND p.result!='pending' AND (c.challenge_kind IS NULL OR c.challenge_kind!='tiebreak') ORDER BY p.submitted_at DESC NULLS LAST,m.created_at DESC LIMIT ?",
+    "SELECT p.* FROM match_participants p JOIN matches m ON m.id=p.match_id LEFT JOIN challenges c ON c.id=m.challenge_id WHERE p.user_id=? AND p.result!='pending' AND m.status='complete' AND m.parent_match_id IS NULL AND (c.challenge_kind IS NULL OR c.challenge_kind!='tiebreak') ORDER BY m.completed_at DESC NULLS LAST,m.created_at DESC,m.id DESC LIMIT ?",
     [uid, limit],
   );
   const result = [];
@@ -97,14 +97,14 @@ export async function history(domain, uid, limit) {
       tiebreak_opp_arrow:
         tb?.status === "complete" ? (b?.final_score ?? null) : null,
       result: p.result,
-      date: p.submitted_at || m.created_at,
+      date: m.completed_at || p.submitted_at || m.created_at,
     });
   }
   return result;
 }
 export async function achievements(domain, uid) {
   const rows = await domain.db.all(
-    "SELECT p.result FROM match_participants p JOIN matches m ON m.id=p.match_id LEFT JOIN challenges c ON c.id=m.challenge_id WHERE p.user_id=? AND p.result!='pending' AND (c.challenge_kind IS NULL OR c.challenge_kind!='tiebreak') ORDER BY p.submitted_at DESC NULLS LAST,m.created_at DESC",
+    "SELECT p.result FROM match_participants p JOIN matches m ON m.id=p.match_id LEFT JOIN challenges c ON c.id=m.challenge_id WHERE p.user_id=? AND p.result!='pending' AND m.status='complete' AND m.parent_match_id IS NULL AND (c.challenge_kind IS NULL OR c.challenge_kind!='tiebreak') ORDER BY m.completed_at DESC NULLS LAST,m.created_at DESC,m.id DESC",
     [uid],
   );
   let current = 0,

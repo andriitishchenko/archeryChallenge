@@ -31,7 +31,9 @@ export async function expire(db, c, realtime, time = Date.now()) {
     for (const row of await tx.all(
       "SELECT id FROM matches WHERE status='active' ORDER BY parent_match_id DESC NULLS LAST",
     )) {
-      const m = await d.match(row.id);
+      const m = await d.reconcile(
+        await d.reconcileTotal(await d.match(row.id)),
+      );
       if (
         m.status !== "active" ||
         m.participants.filter((p) => !p.is_bot).length !== 2
@@ -43,7 +45,7 @@ export async function expire(db, c, realtime, time = Date.now()) {
         pending = [],
         submitted = [];
       const setMode = m.challenge?.scoring === "sets";
-      let latest = Date.parse(m.created_at + "Z");
+      let latest = Date.parse((m.last_activity_at || m.created_at) + "Z");
       if (setMode) {
         const maps = await d.setMaps(m);
         const stage = participants.every((p) => p.final_score === 5)

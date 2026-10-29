@@ -66,7 +66,7 @@ export function validateConfig(c) {
   const errors = [];
   const placeholder = (host) =>
     /^(localhost|127\.0\.0\.1|\[?::1\]?|example|example\.(com|org|net))$|\.(localhost|local|invalid|test|example)$/.test(
-      host,
+      host.toLowerCase().replace(/\.$/, ""),
     );
   if (
     Buffer.byteLength(c.SECRET_KEY) < 32 ||
@@ -116,7 +116,12 @@ export function validateConfig(c) {
   if (!c.SMTP_USE_TLS || c.SMTP_PORT > 65535)
     errors.push("SMTP_USE_TLS / SMTP_PORT");
   const sender = c.EMAIL_FROM.match(/(?:^|<)([^<>\s]+@([^<>\s]+))>?$/);
-  if (!sender || placeholder(sender[2])) errors.push("EMAIL_FROM");
+  if (
+    !sender ||
+    !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(sender[1]) ||
+    placeholder(sender[2])
+  )
+    errors.push("EMAIL_FROM");
   if (Boolean(c.SMTP_USERNAME.trim()) !== Boolean(c.SMTP_PASSWORD))
     errors.push("SMTP_USERNAME / SMTP_PASSWORD");
   if (errors.length)

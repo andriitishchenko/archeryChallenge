@@ -20,6 +20,7 @@ import {
   createReset,
   sendResetEmail,
   resetHash,
+  acceptsToken,
 } from "./security.js";
 import { ranking, history, achievements } from "./stats.js";
 
@@ -122,7 +123,11 @@ export async function createApplication({
     "optional",
     async ({ req, user, tx }) => {
       const body = parse(schemas.register, req.body);
-      if (await tx.get("SELECT id FROM users WHERE email=?", [body.email]))
+      if (
+        await tx.get("SELECT id FROM users WHERE LOWER(email)=LOWER(?)", [
+          body.email,
+        ])
+      )
         fail(400, "Email already registered");
       let target;
       if (body.existing_user_id) {
@@ -163,7 +168,11 @@ export async function createApplication({
     false,
     async ({ req, tx }) => {
       const body = parse(schemas.login, req.body),
-        user = await tx.get("SELECT * FROM users WHERE email=?", [body.email]);
+        user =
+          (await tx.get("SELECT * FROM users WHERE email=?", [body.email])) ||
+          (await tx.get("SELECT * FROM users WHERE LOWER(email)=LOWER(?)", [
+            body.email,
+          ]));
       if (
         !user?.hashed_password ||
         !(await verifyPassword(body.password, user.hashed_password))
@@ -199,7 +208,7 @@ export async function createApplication({
     "post",
     "/api/auth/reset-password",
     false,
-    async ({ req, tx }) => {
+    async ({ req, tx, d }) => {
       const body = parse(schemas.reset, req.body),
         time = now();
       const reset = await tx.get(
@@ -216,11 +225,13 @@ export async function createApplication({
         hashed_password: await hashPassword(body.password),
         is_guest: false,
         last_seen: time,
+        credential_version: (user.credential_version ?? 0) + 1,
       });
       await tx.run(
         "UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",
         [time, user.id],
       );
+      d.events.push({ revoke: user.id });
       return { message: "Your password has been reset. You can now sign in." };
     },
     { rate: true },
@@ -231,6 +242,8 @@ export async function createApplication({
     if (!uid) fail(401, "Invalid refresh token");
     const user = await tx.get("SELECT * FROM users WHERE id=?", [uid]);
     if (!user) fail(404, "User not found");
+    if (!(await acceptsToken(body.refresh_token, user, c, "refresh")))
+      fail(401, "Invalid refresh token");
     return tokens(user, c);
   });
   route("get", "/api/auth/me", true, async ({ user }) => ({
@@ -342,6 +355,8 @@ export async function createApplication({
     async ({ req, user, tx, d }) => {
       if (!(await d.profile(user.id))) fail(400, "Complete your profile first");
       const ch = await d.challenge(req.params.id);
+      if (ch.challenge_kind !== "normal")
+        fail(409, "Use the match or rematch operation for this challenge");
       if (ch.discipline !== "target")
         fail(501, `Discipline '${ch.discipline}' is not yet implemented`);
       if (!ch.is_active) fail(400, "Challenge is no longer active");

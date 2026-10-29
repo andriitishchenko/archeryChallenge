@@ -1,6 +1,6 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { randomUUID, randomInt } from "node:crypto";
-import { tokenUser } from "./security.js";
+import { tokenUser, acceptsToken } from "./security.js";
 import { validArrow, sanitizeFilters } from "./validation.js";
 import { Domain } from "./domain.js";
 export class Realtime {
@@ -51,7 +51,12 @@ export class Realtime {
     this.log("QUEUE", uid, event.type);
   }
   dispatch(events) {
-    for (const { uid, event, broadcast } of events) {
+    for (const { uid, event, broadcast, revoke } of events) {
+      if (revoke) {
+        this.leave(revoke);
+        this.sockets.get(revoke)?.close(4001, "Session revoked");
+        continue;
+      }
       if (broadcast) {
         for (const [id, ws] of this.sockets) this.send(ws, event, id);
       } else this.notify(uid, event);
@@ -64,13 +69,17 @@ export class Realtime {
     const exists =
       uid &&
       (await this.db
-        .transaction((tx) => tx.get("SELECT id FROM users WHERE id=?", [uid]))
+        .transaction(async (tx) => {
+          const user = await tx.get("SELECT * FROM users WHERE id=?", [uid]);
+          return (await acceptsToken(token, user, this.c)) ? user : null;
+        })
         .catch(() => null));
     if (!exists) {
       ws.resume();
       ws.close(4001, "Unauthorized");
       return;
     }
+    if (ws.readyState !== WebSocket.OPEN) return;
     // Register listeners before flushing any buffered client messages.
     const old = this.sockets.get(uid);
     this.sockets.set(uid, ws);
@@ -79,10 +88,19 @@ export class Realtime {
     for (const event of this.pending.get(uid) || []) this.send(ws, event, uid);
     this.pending.delete(uid);
     let tail = Promise.resolve();
+    let backlog = 0;
     ws.on("message", (raw, isBinary) => {
+      if (backlog >= 100) {
+        ws.close(1008, "Message backlog limit reached");
+        return;
+      }
+      backlog++;
       tail = tail
         .then(() => this.message(ws, uid, raw, isBinary))
-        .catch(() => this.log("HANDLER_FAILED", uid));
+        .catch(() => this.log("HANDLER_FAILED", uid))
+        .finally(() => {
+          backlog--;
+        });
     });
     ws.resume();
     ws.on("close", () => {
@@ -109,7 +127,13 @@ export class Realtime {
     });
   }
   async message(ws, uid, raw, isBinary) {
-    if (this.sockets.get(uid) !== ws || isBinary || raw.length > 65536) return;
+    if (
+      this.sockets.get(uid) !== ws ||
+      ws.readyState !== WebSocket.OPEN ||
+      isBinary ||
+      raw.length > 65536
+    )
+      return;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -307,9 +331,14 @@ export const quickSettings = (bow) =>
       ? { scoring: "sets", arrow_count: null }
       : { scoring: "total", arrow_count: 18 };
 function compatible(filters, profile) {
-  return Object.entries({
-    skill: "skill_level",
-    gender: "gender",
-    bow: "bow_type",
-  }).every(([k, p]) => !filters[k]?.length || filters[k].includes(profile[p]));
+  return (
+    Object.entries({
+      skill: "skill_level",
+      gender: "gender",
+      bow: "bow_type",
+    }).every(
+      ([k, p]) => !filters[k]?.length || filters[k].includes(profile[p]),
+    ) &&
+    (!filters.country || filters.country === profile.country)
+  );
 }

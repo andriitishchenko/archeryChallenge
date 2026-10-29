@@ -82,6 +82,7 @@ const EVENT_TYPES = Object.freeze({
 
   // Session / navigation
   APP_SESSION_READY:          'app:session_ready',
+  APP_SESSION_CLEARED:        'app:session_cleared',
   APP_SCENE_CHANGE:           'app:scene_change',
   APP_PROFILE_SAVED:          'app:profile_saved',
 

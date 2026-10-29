@@ -86,7 +86,7 @@ test("legacy version-5 database is adopted without altering existing rows or pas
   const dir = await mkdtemp(join(tmpdir(), "arrowmatch-adopt-")),
     path = join(dir, "legacy.db");
   const schema = JSON.parse(
-    await readFile(new URL("../src/schema.json", import.meta.url), "utf8"),
+    await readFile(new URL("../src/schema-v5.json", import.meta.url), "utf8"),
   );
   const raw = new DatabaseSync(path);
   for (const sql of schema.sqlite) raw.exec(sql);
@@ -132,7 +132,7 @@ for (const defect of [
         );
       }
       if (defect === "future-node-version")
-        await db.run("INSERT INTO node_migrations VALUES (2)");
+        await db.run("INSERT INTO node_migrations VALUES (999)");
       if (defect === "future-alembic-version") {
         await db.run("CREATE TABLE alembic_version (version_num VARCHAR)");
         await db.run("INSERT INTO alembic_version VALUES ('future')");
@@ -372,4 +372,101 @@ test("health reports database failure without exposing internal error details", 
     detail: "Database unavailable",
   });
   f.db.transaction = original;
+});
+
+async function legacyDatabase(t) {
+  const schema = JSON.parse(
+    await readFile(new URL("../src/schema-v5.json", import.meta.url), "utf8"),
+  );
+  let db, admin, namespace;
+  if (process.env.TEST_POSTGRES_URL) {
+    const { default: pg } = await import("pg"),
+      { randomUUID } = await import("node:crypto");
+    admin = new pg.Pool({ connectionString: process.env.TEST_POSTGRES_URL });
+    namespace = `migration_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${namespace}`);
+    const url = new URL(process.env.TEST_POSTGRES_URL);
+    url.searchParams.set("options", `-c search_path=${namespace}`);
+    db = await openDatabase(url.toString());
+  } else db = await openDatabase("sqlite:///:memory:");
+  t.after(async () => {
+    await db.close();
+    if (admin) {
+      await admin.query(`DROP SCHEMA ${namespace} CASCADE`);
+      await admin.end();
+    }
+  });
+  for (const sql of schema[db.dialect]) await db.run(sql);
+  await db.run("INSERT INTO schema_version (id,version) VALUES (1,5)");
+  await db.run("CREATE TABLE node_migrations (version INTEGER PRIMARY KEY)");
+  await db.run("INSERT INTO node_migrations VALUES (1)");
+  return db;
+}
+
+test("version-5 migration preserves legacy match fields and backfills activity and credentials", async (t) => {
+  const db = await legacyDatabase(t);
+  await db.insert("users", {
+    id: "legacy",
+    email: "legacy@arrowmatch.com",
+    hashed_password: "unchanged-hash",
+    is_guest: false,
+  });
+  await db.insert("challenges", {
+    id: "legacy-ch",
+    creator_id: "legacy",
+    challenge_kind: "normal",
+    match_type: "live",
+    discipline: "target",
+    scoring: "total",
+    distance: "30m",
+    arrow_count: 3,
+  });
+  const old = await db.insert("matches", {
+    id: "legacy-match",
+    challenge_id: "legacy-ch",
+    status: "active",
+    created_at: "2020-01-01 00:00:00",
+  });
+  await db.insert("match_participants", {
+    match_id: old.id,
+    user_id: "legacy",
+    final_score: 24,
+    submitted_at: "2021-01-01 00:00:00",
+  });
+  await migrate(db);
+  await migrate(db);
+  const current = await db.get("SELECT * FROM matches WHERE id=?", [old.id]);
+  for (const [key, value] of Object.entries(old))
+    assert.deepEqual(current[key], value);
+  assert.ok(String(current.last_activity_at).startsWith("2021-01-01"));
+  assert.equal(
+    (await db.get("SELECT credential_version FROM users WHERE id='legacy'"))
+      .credential_version,
+    0,
+  );
+  assert.equal(
+    (await db.get("SELECT hashed_password FROM users WHERE id='legacy'"))
+      .hashed_password,
+    "unchanged-hash",
+  );
+  assert.equal((await db.get("SELECT version FROM schema_version")).version, 6);
+});
+
+test("a failed version-5 upgrade rolls back every added column and keeps all original rows", async (t) => {
+  const db = await legacyDatabase(t);
+  await db.insert("users", { id: "preserved" });
+  await db.run("INSERT INTO node_migrations VALUES (999)");
+  await assert.rejects(migrate(db), /Unsupported Node.js/);
+  assert.equal((await db.get("SELECT version FROM schema_version")).version, 5);
+  assert.equal((await db.get("SELECT id FROM users")).id, "preserved");
+  const columns =
+    db.dialect === "sqlite"
+      ? await db.all("PRAGMA table_info(users)")
+      : await db.all(
+          "SELECT column_name AS name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='users'",
+        );
+  assert.equal(
+    columns.some((c) => c.name === "credential_version"),
+    false,
+  );
 });

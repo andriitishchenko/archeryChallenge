@@ -38,6 +38,7 @@ export function decode(row) {
   for (const key of [
     "created_at",
     "last_seen",
+    "last_activity_at",
     "updated_at",
     "completed_at",
     "submitted_at",

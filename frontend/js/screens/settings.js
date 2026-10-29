@@ -62,11 +62,9 @@ async function saveSettings() {
     country,
   };
 
-  STATE.profile = profile;
-  localStorage.setItem('arrowmatch_profile', JSON.stringify(profile));
-
+  let storedOnServer = false;
   try {
-    await api('PUT', '/api/profile', {
+    const saved = await api('PUT', '/api/profile', {
       name:        profile.name,
       gender:      profile.gender,
       age:         profile.age,
@@ -74,12 +72,19 @@ async function saveSettings() {
       skill_level: profile.skillLevel,
       country:     profile.country,
     });
-    showToast('Profile saved!', 'success');
-  } catch {
-    showToast('Saved locally (offline — will sync later)', 'info');
+    storedOnServer = Boolean(saved);
+  } catch (error) {
+    if (error.status !== 0) {
+      showToast(error.message || 'Could not save profile', 'error');
+      return;
+    }
   }
-
-  showScene('list-challenge');
+  STATE.profile = profile;
+  localStorage.setItem('arrowmatch_profile', JSON.stringify(profile));
+  showToast(storedOnServer ? 'Profile saved!' : 'Saved on this device. Reconnect and save again.', storedOnServer ? 'success' : 'info');
+  const invite = new URLSearchParams(location.search).get('c');
+  if (invite && storedOnServer) handleChallengeLink(invite);
+  else showScene('list-challenge');
 }
 
 // selectChip is defined in screens/challenges.js (loaded after this file)

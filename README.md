@@ -6,7 +6,7 @@ ArrowMatch is a mobile-first archery challenge application. Players can use gues
 
 - [Agent rules](AGENTS.md) and [coding conventions](CLAUDE.md)
 - [Current architecture](DOCS/architecture.md) and [architecture decisions](DOCS/decisions/architecture.md)
-- [Detailed backend rules](DOCS/backend-logic.md) and [test map](DOCS/backend-tests.md)
+- [Detailed backend rules](DOCS/backend-logic.md), [test map](DOCS/backend-tests.md), and [review invariants](DOCS/review-invariants.md)
 - [Component behavior records](DOCS/behavior/README.md) and [status index](FUNCTIONAL_NOTES.md)
 - [Planned product requirements](app_spec.txt)
 
@@ -88,7 +88,7 @@ Set values in `backend/.env` or the process environment. The process environment
 
 Production requires PostgreSQL with one secure `sslmode` value: `require`, `verify-ca`, or `verify-full`. It also requires a strong secret, `DEBUG=false`, an HTTPS application URL, SMTP with TLS, and a real sender address. Cross-origin deployments require explicit HTTPS origins. A same-origin deployment can leave CORS empty. Invalid production settings stop startup.
 
-The migration creates an empty database or adopts a matching version-5 database. It preserves existing rows, enum values, password hashes, and token compatibility. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See [database constraints](DOCS/decisions/architecture.md).
+The migration creates schema version 6 or verifies and upgrades a matching version-5 database. It preserves existing row values, enum values, and password hashes. Existing tokens remain valid until password recovery changes the credential version. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See [database constraints](DOCS/decisions/architecture.md).
 
 ## HTTP API
 

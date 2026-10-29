@@ -1,7 +1,7 @@
 {
   "sqlite": [
     "CREATE TABLE schema_version (\n\tid INTEGER NOT NULL, \n\tversion INTEGER NOT NULL, \n\tPRIMARY KEY (id)\n)",
-    "CREATE TABLE users (\n\tid VARCHAR NOT NULL, \n\temail VARCHAR, \n\thashed_password VARCHAR, \n\tis_guest BOOLEAN, \n\tcreated_at DATETIME, \n\tlast_seen DATETIME, \n\tPRIMARY KEY (id)\n)",
+    "CREATE TABLE users (\n\tid VARCHAR NOT NULL, \n\temail VARCHAR, \n\thashed_password VARCHAR, \n\tis_guest BOOLEAN, \n\tcreated_at DATETIME, \n\tlast_seen DATETIME, \n\tcredential_version INTEGER DEFAULT 0 NOT NULL,\n\tPRIMARY KEY (id)\n)",
     "CREATE UNIQUE INDEX ix_users_email ON users (email)",
     "CREATE TABLE challenges (\n\tid VARCHAR NOT NULL, \n\tcreator_id VARCHAR NOT NULL, \n\tparent_id VARCHAR, \n\tchallenge_kind VARCHAR(8) NOT NULL, \n\tmatch_type VARCHAR(9) NOT NULL, \n\tdiscipline VARCHAR(7) NOT NULL, \n\tscoring VARCHAR(5) NOT NULL, \n\tdistance VARCHAR(8) NOT NULL, \n\tarrow_count INTEGER, \n\tinvite_message TEXT, \n\tdeadline DATETIME, \n\tis_private BOOLEAN, \n\tis_active BOOLEAN, \n\tcreated_at DATETIME, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(creator_id) REFERENCES users (id), \n\tFOREIGN KEY(parent_id) REFERENCES challenges (id)\n)",
     "CREATE INDEX ix_challenges_active_public ON challenges (is_active, is_private)",
@@ -14,7 +14,7 @@
     "CREATE UNIQUE INDEX ix_password_reset_tokens_token_hash ON password_reset_tokens (token_hash)",
     "CREATE INDEX ix_password_reset_tokens_user_id ON password_reset_tokens (user_id)",
     "CREATE TABLE profiles (\n\tuser_id VARCHAR NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tgender VARCHAR(6) NOT NULL, \n\tage VARCHAR(9) NOT NULL, \n\tbow_type VARCHAR(8) NOT NULL, \n\tskill_level VARCHAR(8) NOT NULL, \n\tcountry VARCHAR(64) NOT NULL, \n\tupdated_at DATETIME, \n\tPRIMARY KEY (user_id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
-    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at DATETIME, \n\tcompleted_at DATETIME, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
+    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at DATETIME, \n\tcompleted_at DATETIME, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tlast_activity_at DATETIME,\n\trematch_of_match_id VARCHAR,\n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL,\n\tFOREIGN KEY(rematch_of_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
     "CREATE INDEX ix_matches_challenge_id ON matches (challenge_id)",
     "CREATE INDEX ix_matches_parent_match_id ON matches (parent_match_id)",
     "CREATE INDEX ix_matches_status ON matches (status)",
@@ -24,7 +24,8 @@
     "CREATE INDEX ix_mp_match_user ON match_participants (match_id, user_id)",
     "CREATE TABLE arrow_scores (\n\tid INTEGER NOT NULL, \n\tparticipant_id INTEGER NOT NULL, \n\tarrow_index INTEGER NOT NULL, \n\tvalue INTEGER NOT NULL, \n\tset_number INTEGER, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(participant_id) REFERENCES match_participants (id)\n)",
     "CREATE INDEX ix_arrow_scores_participant_id ON arrow_scores (participant_id)",
-    "CREATE INDEX ix_arrows_participant_set ON arrow_scores (participant_id, set_number)"
+    "CREATE INDEX ix_arrows_participant_set ON arrow_scores (participant_id, set_number)",
+    "CREATE INDEX ix_matches_rematch_of_match_id ON matches (rematch_of_match_id)"
   ],
   "postgres": [
     "CREATE TYPE genderenum AS ENUM ('male','female')",
@@ -37,7 +38,7 @@
     "CREATE TYPE challengekindenum AS ENUM ('normal','tiebreak','rematch')",
     "CREATE TYPE matchresultenum AS ENUM ('win','loss','draw','pending')",
     "CREATE TABLE schema_version (\n\tid INTEGER NOT NULL, \n\tversion INTEGER NOT NULL, \n\tPRIMARY KEY (id)\n)",
-    "CREATE TABLE users (\n\tid VARCHAR NOT NULL, \n\temail VARCHAR, \n\thashed_password VARCHAR, \n\tis_guest BOOLEAN, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tlast_seen TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (id)\n)",
+    "CREATE TABLE users (\n\tid VARCHAR NOT NULL, \n\temail VARCHAR, \n\thashed_password VARCHAR, \n\tis_guest BOOLEAN, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tlast_seen TIMESTAMP WITHOUT TIME ZONE, \n\tcredential_version INTEGER DEFAULT 0 NOT NULL,\n\tPRIMARY KEY (id)\n)",
     "CREATE UNIQUE INDEX ix_users_email ON users (email)",
     "CREATE TABLE challenges (\n\tid VARCHAR NOT NULL, \n\tcreator_id VARCHAR NOT NULL, \n\tparent_id VARCHAR, \n\tchallenge_kind challengekindenum NOT NULL, \n\tmatch_type matchtypeenum NOT NULL, \n\tdiscipline disciplineenum NOT NULL, \n\tscoring scoringenum NOT NULL, \n\tdistance VARCHAR(8) NOT NULL, \n\tarrow_count INTEGER, \n\tinvite_message TEXT, \n\tdeadline TIMESTAMP WITHOUT TIME ZONE, \n\tis_private BOOLEAN, \n\tis_active BOOLEAN, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(creator_id) REFERENCES users (id), \n\tFOREIGN KEY(parent_id) REFERENCES challenges (id)\n)",
     "CREATE INDEX ix_challenges_active_public ON challenges (is_active, is_private)",
@@ -50,7 +51,7 @@
     "CREATE UNIQUE INDEX ix_password_reset_tokens_token_hash ON password_reset_tokens (token_hash)",
     "CREATE INDEX ix_password_reset_tokens_user_id ON password_reset_tokens (user_id)",
     "CREATE TABLE profiles (\n\tuser_id VARCHAR NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tgender genderenum NOT NULL, \n\tage ageenum NOT NULL, \n\tbow_type bowtypeenum NOT NULL, \n\tskill_level skilllevelenum NOT NULL, \n\tcountry VARCHAR(64) NOT NULL, \n\tupdated_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (user_id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
-    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tcompleted_at TIMESTAMP WITHOUT TIME ZONE, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
+    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tcompleted_at TIMESTAMP WITHOUT TIME ZONE, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tlast_activity_at TIMESTAMP WITHOUT TIME ZONE,\n\trematch_of_match_id VARCHAR,\n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL,\n\tFOREIGN KEY(rematch_of_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
     "CREATE INDEX ix_matches_challenge_id ON matches (challenge_id)",
     "CREATE INDEX ix_matches_parent_match_id ON matches (parent_match_id)",
     "CREATE INDEX ix_matches_status ON matches (status)",
@@ -60,7 +61,8 @@
     "CREATE INDEX ix_mp_match_user ON match_participants (match_id, user_id)",
     "CREATE TABLE arrow_scores (\n\tid SERIAL NOT NULL, \n\tparticipant_id INTEGER NOT NULL, \n\tarrow_index INTEGER NOT NULL, \n\tvalue INTEGER NOT NULL, \n\tset_number INTEGER, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(participant_id) REFERENCES match_participants (id)\n)",
     "CREATE INDEX ix_arrow_scores_participant_id ON arrow_scores (participant_id)",
-    "CREATE INDEX ix_arrows_participant_set ON arrow_scores (participant_id, set_number)"
+    "CREATE INDEX ix_arrows_participant_set ON arrow_scores (participant_id, set_number)",
+    "CREATE INDEX ix_matches_rematch_of_match_id ON matches (rematch_of_match_id)"
   ],
   "tables": {
     "schema_version": {
@@ -118,6 +120,12 @@
           "nullable": true,
           "pk": false,
           "type": "DATETIME"
+        },
+        {
+          "name": "credential_version",
+          "nullable": false,
+          "pk": false,
+          "type": "INTEGER"
         }
       ],
       "indexes": [
@@ -458,6 +466,18 @@
           "nullable": true,
           "pk": false,
           "type": "VARCHAR"
+        },
+        {
+          "name": "last_activity_at",
+          "nullable": true,
+          "pk": false,
+          "type": "DATETIME"
+        },
+        {
+          "name": "rematch_of_match_id",
+          "nullable": true,
+          "pk": false,
+          "type": "VARCHAR"
         }
       ],
       "indexes": [
@@ -481,6 +501,13 @@
             "status"
           ],
           "unique": false
+        },
+        {
+          "name": "ix_matches_rematch_of_match_id",
+          "columns": [
+            "rematch_of_match_id"
+          ],
+          "unique": false
         }
       ],
       "foreignKeys": [
@@ -493,6 +520,12 @@
         {
           "column": "challenge_id",
           "table": "challenges",
+          "target": "id",
+          "ondelete": "SET NULL"
+        },
+        {
+          "column": "rematch_of_match_id",
+          "table": "matches",
           "target": "id",
           "ondelete": "SET NULL"
         }

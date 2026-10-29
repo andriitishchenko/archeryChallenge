@@ -218,9 +218,11 @@ const WS = (() => {
     if (!STATE.accessToken) return;
 
     try {
-      _ws = new WebSocket(_url());
+      const socket = new WebSocket(_url());
+      _ws = socket;
 
       _ws.onopen = () => {
+        if (_ws !== socket) return;
         console.info('[WS] open', { channel: 'user' });
         _reconnectDelay = 1000;
         _startPing();
@@ -228,21 +230,32 @@ const WS = (() => {
       };
 
       _ws.onmessage = (e) => {
+        if (_ws !== socket) return;
         let msg;
         try { msg = JSON.parse(e.data); } catch { return; }
+        if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
         _route(msg);
       };
 
       _ws.onerror = (event) => {
-        console.warn('[WS ×] error', { channel: 'user', event });
+        if (_ws !== socket) return;
+        console.warn('[WS ×] error', { channel: 'user' });
         /* onclose fires next */
       };
 
-      _ws.onclose = (ev) => {
+      _ws.onclose = async (ev) => {
+        if (_ws !== socket) return;
         console.info('[WS] close', { channel: 'user', code: ev.code, reason: ev.reason });
         _stopPing();
         _ws = null;
         EventBus.emit(EVENT_TYPES.WS_DISCONNECTED, { channel: 'user', code: ev.code });
+        if (ev.code === 4000) { _intentional = true; return; }
+        if (ev.code === 4001 && !_intentional) {
+          const identity = STATE.userId;
+          const refreshed = await _tryRefresh();
+          if (STATE.userId !== identity) return;
+          if (refreshed === false) { _clearSession(); showScene('entry'); return; }
+        }
         if (!_intentional && STATE.accessToken) _scheduleReconnect();
       };
 

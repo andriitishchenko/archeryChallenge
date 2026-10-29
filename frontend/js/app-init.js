@@ -146,6 +146,10 @@ function _registerNavigationSubscriptions() {
 // ── Scene navigation ──────────────────────────────────────────────────────────
 
 function showScene(name) {
+  if (name === 'challenge' && !STATE.matchState) {
+    const remaining = Object.keys(STATE.activeMatches);
+    if (remaining.length) STATE.currentMatchId = remaining[remaining.length - 1];
+  }
   _updateResumeTab();
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.scene === name);
@@ -188,145 +192,7 @@ async function _refreshMatchScene() {
     _setStatus('Waiting for opponent to join…');
     return;
   }
-  try {
-    const statusRequestSeq = (ms._statusRequestSeq || 0) + 1;
-    ms._statusRequestSeq = statusRequestSeq;
-    const status = await api('GET', `/api/matches/${ms.id}/status`);
-    if (!status) {
-      // Keep the locally restored stage visible if the status request is
-      // temporarily unavailable.
-      if (STATE.currentMatchId === ms.id) renderMatchScene();
-      return;
-    }
-    // Ignore an older restore response when a scoring event already started
-    // a newer authoritative status refresh for this match.
-    // Also ignore a response for a match that is no longer displayed. Without
-    // this guard, a late response from a previous parallel match can repaint
-    // the shared opponent-results element in the newly selected match.
-    if (ms._statusRequestSeq !== statusRequestSeq || STATE.currentMatchId !== ms.id) return;
-
-    if (status.status === 'waiting') {
-      _setNumpadDisabled(true);
-      _setStatus('Waiting for opponent to join…');
-      return;
-    }
-
-    if (status.status === 'complete' && status.result) {
-      // The dashboard card may have been rendered just before the opponent
-      // finished. Resolve and remove the stale match before rendering Resume.
-      _fetchAndResolveMatch(ms.id);
-      return;
-    }
-
-    const isTiebreak = status.scoring === 'tiebreak';
-    const isSets     = status.scoring === 'sets';
-    const isSetTiebreak = isSets && status.set_tiebreak === true;
-
-    // ── Restore authoritative server state into matchState ────────────────
-    ms._tiebreakRequired = isTiebreak;
-    ms._tiebreak         = isSetTiebreak;
-    ms._tiebreakMatchId  = status.tiebreak_match_id || ms._tiebreakMatchId || null;
-    ms.firstToAct        = status.first_to_act || ms.firstToAct;
-
-    if (isTiebreak) {
-      // Tiebreak: force 1-arrow total UI
-      ms.arrowCount    = 1;
-      ms.arrowValues   = [];
-      arrowValues      = [null];
-      activeArrowIndex = 0;
-    } else if (isSetTiebreak) {
-      ms.setMyScore  = status.my_set_points  ?? ms.setMyScore  ?? 0;
-      ms.setOppScore = status.opp_set_points ?? ms.setOppScore ?? 0;
-      ms.currentSet  = status.current_set    ?? ms.currentSet  ?? 1;
-      ms.setArrowValues = [];
-      arrowValues       = [null];
-      activeArrowIndex  = 0;
-    } else if (isSets) {
-      // Restore set scoreboard and current set from server
-      ms.setMyScore  = status.my_set_points  ?? ms.setMyScore  ?? 0;
-      ms.setOppScore = status.opp_set_points ?? ms.setOppScore ?? 0;
-      ms.currentSet  = status.current_set    ?? ms.currentSet  ?? 1;
-      // Clear any stale in-progress set arrows so the player starts the current set fresh
-      ms.setArrowValues = [];
-      arrowValues       = new Array(3).fill(null);
-      activeArrowIndex  = 0;
-    } else {
-      // Total mode
-      ms._totalMyScore = status.my_score ?? ms._totalMyScore;
-    }
-
-    saveMatchState();
-    renderMatchScene();
-
-    // ── Post-render status messages ───────────────────────────────────────
-    if (isTiebreak) {
-      ms._tiebreakSubmitted = status.my_submitted || false;
-      if (status.my_submitted) {
-        _setNumpadDisabled(true);
-        _setStatus(status.opp_submitted
-          ? 'Both submitted — calculating result…'
-          : `Score submitted — waiting for ${escHtml(ms.oppName)}…`);
-      } else if (status.opp_submitted) {
-        _setNumpadDisabled(false);
-        _setStatus(`${escHtml(ms.oppName)} already shot — shoot your arrow!`);
-      }
-    } else if (isSetTiebreak) {
-      ms._pendingTiebreak = status.my_submitted || false;
-      if (status.my_submitted) {
-        _setNumpadDisabled(true);
-        _setStatus(status.opp_submitted
-          ? 'Both submitted — calculating result…'
-          : `Score submitted — waiting for ${escHtml(ms.oppName)}…`);
-      } else if (status.opp_submitted) {
-        _setNumpadDisabled(false);
-        _setStatus(`${escHtml(ms.oppName)} already shot — shoot your arrow!`);
-      } else {
-        _setNumpadDisabled(false);
-        _setStatus(status.judge_status || 'Tiebreak — shoot one arrow each.');
-      }
-    } else if (isSets) {
-      // Restore opponent's already-submitted arrows for current set
-      if (status.opp_current_set_arrows?.length) {
-        ms._oppSetArrows = [...status.opp_current_set_arrows];
-        _showOppSetLive(ms.oppName, ms._oppSetArrows);
-      } else {
-        ms._oppSetArrows = [];
-      }
-
-      if (status.my_submitted && !status.opp_submitted) {
-        // I already submitted this set — lock numpad, wait for opponent
-        arrowValues       = new Array(3).fill(null);
-        ms.setArrowValues = [];
-        activeArrowIndex  = 0;
-        buildSetArrowRow();
-        refreshSetArrowCells();
-        _setNumpadDisabled(true);
-        _setStatus(`Set ${ms.currentSet}: your arrows recorded — waiting for ${escHtml(ms.oppName)}…`);
-      } else if (status.opp_submitted && !status.my_submitted) {
-        _setNumpadDisabled(false);
-        _setStatus(`${escHtml(ms.oppName)} already submitted set ${ms.currentSet} — shoot your arrows!`);
-      } else {
-        // Neither or both submitted — show judge instruction
-        _setStatus(status.judge_status || '');
-      }
-    } else {
-      // Total mode: my_score non-null means I already submitted
-      if (status.my_score != null && !isTiebreak && status.status !== 'complete') {
-        _setStatus(`Score submitted (${status.my_score}). Waiting for ${escHtml(ms.oppName)}…`);
-        _setNumpadDisabled(true);
-      }
-    }
-  } catch (e) {
-    if (e?.status === 404 && STATE.currentMatchId === ms.id) {
-      const mid = STATE.currentMatchId;
-      if (mid) _removeActiveMatch(mid);
-      const remaining = Object.keys(STATE.activeMatches);
-      remaining.length > 0
-        ? switchToMatch(remaining[remaining.length - 1])
-        : showScene('my-challenges');
-      showToast('Match is no longer available', 'info');
-    }
-  }
+  await _fetchAndResolveMatch(ms.id);
 }
 
 function updateNavTitle() {
@@ -378,7 +244,9 @@ async function restoreSession() {
   };
 
   STATE.myChallenges = safeParse(savedMyCh, []);
+  if (!Array.isArray(STATE.myChallenges)) STATE.myChallenges = [];
   STATE.history      = safeParse(savedHistory, []);
+  if (!Array.isArray(STATE.history)) STATE.history = [];
 
   const urlParams     = new URLSearchParams(window.location.search);
   const challengeCode = urlParams.get('c');

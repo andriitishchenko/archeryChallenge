@@ -1,18 +1,19 @@
 import schema from "./schema.json" with { type: "json" };
+import legacySchema from "./schema-v5.json" with { type: "json" };
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
 
-export async function verifySchema(db) {
+export async function verifySchema(db, expected = schema, versionNumber = 6) {
   const version = await db.get("SELECT version FROM schema_version WHERE id=1");
-  if (version?.version !== 5)
-    throw new Error("Unsupported schema_version; expected 5");
-  for (const [table, expected] of Object.entries(schema.tables)) {
+  if (version?.version !== versionNumber)
+    throw new Error(`Unsupported schema_version; expected ${versionNumber}`);
+  for (const [table, tableSchema] of Object.entries(expected.tables)) {
     if (db.dialect === "sqlite") {
       const columns = await db.all(`PRAGMA table_info(${table})`);
       if (
-        columns.length !== expected.columns.length ||
-        expected.columns.some((c) => {
+        columns.length !== tableSchema.columns.length ||
+        tableSchema.columns.some((c) => {
           const actual = columns.find((a) => a.name === c.name);
           return (
             !actual ||
@@ -24,7 +25,7 @@ export async function verifySchema(db) {
       )
         throw new Error(`Schema columns differ: ${table}`);
       const indexes = await db.all(`PRAGMA index_list(${table})`);
-      for (const index of expected.indexes) {
+      for (const index of tableSchema.indexes) {
         const found = indexes.find((i) => i.name === index.name);
         const columns = await db.all(`PRAGMA index_info(${index.name})`);
         if (
@@ -36,8 +37,8 @@ export async function verifySchema(db) {
       }
       const foreignKeys = await db.all(`PRAGMA foreign_key_list(${table})`);
       if (
-        foreignKeys.length !== expected.foreignKeys.length ||
-        expected.foreignKeys.some(
+        foreignKeys.length !== tableSchema.foreignKeys.length ||
+        tableSchema.foreignKeys.some(
           (fk) =>
             !foreignKeys.some(
               (f) =>
@@ -55,8 +56,8 @@ export async function verifySchema(db) {
         [table],
       );
       if (
-        columns.length !== expected.columns.length ||
-        expected.columns.some((c) => {
+        columns.length !== tableSchema.columns.length ||
+        tableSchema.columns.some((c) => {
           const actual = columns.find((a) => a.column_name === c.name);
           if (!actual || (actual.is_nullable === "YES") !== c.nullable)
             return true;
@@ -113,7 +114,7 @@ export async function verifySchema(db) {
       );
       if (
         primary.map((r) => r.column_name).join() !==
-        expected.columns
+        tableSchema.columns
           .filter((c) => c.pk)
           .map((c) => c.name)
           .join()
@@ -129,8 +130,8 @@ export async function verifySchema(db) {
         [table],
       );
       if (
-        foreignKeys.length !== expected.foreignKeys.length ||
-        expected.foreignKeys.some(
+        foreignKeys.length !== tableSchema.foreignKeys.length ||
+        tableSchema.foreignKeys.some(
           (fk) =>
             !foreignKeys.some(
               (f) =>
@@ -146,7 +147,7 @@ export async function verifySchema(db) {
         "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename=?",
         [table],
       );
-      for (const index of expected.indexes) {
+      for (const index of tableSchema.indexes) {
         const found = indexes.find((i) => i.indexname === index.name);
         if (
           !found ||
@@ -158,7 +159,7 @@ export async function verifySchema(db) {
     }
   }
   if (db.dialect === "postgres") {
-    for (const sql of schema.postgres.filter((s) =>
+    for (const sql of expected.postgres.filter((s) =>
       s.startsWith("CREATE TYPE"),
     )) {
       const [, name, labels] = sql.match(
@@ -192,7 +193,7 @@ export async function migrate(db) {
     const applicationTables = tables.filter((t) => t in schema.tables);
     if (!applicationTables.length) {
       for (const sql of schema[db.dialect]) await tx.run(sql);
-      await tx.run("INSERT INTO schema_version (id,version) VALUES (1,5)");
+      await tx.run("INSERT INTO schema_version (id,version) VALUES (1,6)");
     } else if (!tables.includes("schema_version"))
       throw new Error("Unknown database schema; migration refused");
     if (tables.includes("alembic_version")) {
@@ -204,15 +205,40 @@ export async function migrate(db) {
       )
         throw new Error("Unsupported Alembic revision");
     }
+    const marker = await tx.get(
+      "SELECT version FROM schema_version WHERE id=1",
+    );
+    if (marker?.version === 5) {
+      await verifySchema(tx, legacySchema, 5);
+      await tx.run(
+        "ALTER TABLE users ADD COLUMN credential_version INTEGER NOT NULL DEFAULT 0",
+      );
+      await tx.run(
+        `ALTER TABLE matches ADD COLUMN last_activity_at ${db.dialect === "sqlite" ? "DATETIME" : "TIMESTAMP WITHOUT TIME ZONE"}`,
+      );
+      await tx.run(
+        "ALTER TABLE matches ADD COLUMN rematch_of_match_id VARCHAR REFERENCES matches(id) ON DELETE SET NULL",
+      );
+      await tx.run(
+        "CREATE INDEX ix_matches_rematch_of_match_id ON matches (rematch_of_match_id)",
+      );
+      await tx.run(
+        "UPDATE matches SET last_activity_at=COALESCE((SELECT MAX(p.submitted_at) FROM match_participants p WHERE p.match_id=matches.id),created_at)",
+      );
+      await tx.run("UPDATE schema_version SET version=6 WHERE id=1");
+    }
     await verifySchema(tx);
     await tx.run(
       "CREATE TABLE IF NOT EXISTS node_migrations (version INTEGER PRIMARY KEY)",
     );
     const versions = await tx.all("SELECT version FROM node_migrations");
-    if (versions.some((r) => r.version !== 1))
+    if (versions.some((r) => ![1, 2].includes(r.version)))
       throw new Error("Unsupported Node.js migration version");
-    if (!versions.length)
-      await tx.run("INSERT INTO node_migrations (version) VALUES (1)");
+    for (const version of [1, 2])
+      if (!versions.some((r) => r.version === version))
+        await tx.run("INSERT INTO node_migrations (version) VALUES (?)", [
+          version,
+        ]);
   });
 }
 if (

@@ -232,3 +232,40 @@ test("a search from a replaced socket cannot restore a stale queue entry", async
   f.db.transaction = transaction;
   current.close();
 });
+
+test("country matchmaking filter is applied in both directions", async (t) => {
+  const f = await fixture(t, { BOT_WAIT_SECONDS: "5" }),
+    u = await f.guest("Portugal", { country: "Portugal" }),
+    v = await f.guest("Spain", { country: "Spain" }),
+    a = await socket(f, u),
+    b = await socket(f, v);
+  a.send({ type: "mm_find", filters: { country: "Portugal" } });
+  await a.next("mm_status");
+  b.send({ type: "mm_find", filters: {} });
+  await b.next("mm_status");
+  assert.equal(f.realtime.queue.size, 2);
+  a.close();
+  b.close();
+});
+
+test("inbound message backlog is bounded while an earlier message is pending", async (t) => {
+  const f = await fixture(t),
+    u = await f.guest(),
+    s = await socket(f, u);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const original = f.realtime.message.bind(f.realtime);
+  f.realtime.message = async (...args) => {
+    await gate;
+    return original(...args);
+  };
+  const closed = new Promise((resolve) => s.ws.once("close", resolve));
+  for (let i = 0; i < 120; i++) s.send({ type: "ping" });
+  try {
+    assert.equal(await closed, 1008);
+  } finally {
+    release();
+  }
+});

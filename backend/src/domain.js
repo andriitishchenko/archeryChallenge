@@ -92,6 +92,8 @@ export class Domain {
       parent_match_id: null,
       status: "active",
       created_at: now(),
+      last_activity_at: now(),
+      rematch_of_match_id: null,
       completed_at: null,
       first_to_act: ids[0],
       rematch_status: null,
@@ -186,6 +188,11 @@ export class Domain {
       }
   }
   async finish(m, winnerId) {
+    if (
+      (await this.db.get("SELECT status FROM matches WHERE id=?", [m.id]))
+        ?.status === "complete"
+    )
+      return;
     await this.db.update("matches", m.id, {
       status: "complete",
       completed_at: now(),
@@ -269,6 +276,7 @@ export class Domain {
         400,
         `Arrow indices must cover the configured series 0–${expected - 1}`,
       );
+    const newSubmission = !me.submitted_at;
     if (me.submitted_at) {
       const saved = await this.arrows(me, null);
       if (
@@ -294,8 +302,10 @@ export class Domain {
         submitted_at: me.submitted_at,
       });
     }
+    if (newSubmission)
+      await this.db.update("matches", m.id, { last_activity_at: now() });
     const publicId = m.parent_match_id || m.id;
-    if (opp) {
+    if (opp && newSubmission) {
       this.notify(opp.user_id, {
         type: "opponent_score_submitted",
         match_id: publicId,
@@ -405,17 +415,13 @@ export class Domain {
       fail(501, `Discipline '${c.discipline}' not yet implemented`);
     if (c?.scoring !== "sets") fail(400, "This match does not use set scoring");
     const maps = await this.setMaps(m);
-    const points = this.setPoints(maps);
     const tb = me.final_score === 5 && opp?.final_score === 5;
     const resolved = Object.keys(maps[0])
       .map(Number)
       .filter((n) => n > 0 && maps[1]?.[n] != null);
     const sn = tb ? 0 : Math.max(0, ...resolved) + 1;
     // An identical retry of an already resolved set returns its stored outcome.
-    const old =
-      body.set_number > 0 &&
-      body.set_number < sn &&
-      resolved.includes(body.set_number);
+    const old = body.set_number > 0 && resolved.includes(body.set_number);
     if (body.set_number !== sn && !old)
       fail(
         422,
@@ -445,14 +451,16 @@ export class Domain {
           value,
           set_number: body.set_number,
         });
-    if (!old)
+    if (!old && !saved.length) {
       await this.db.update("match_participants", me.id, {
         submitted_at: now(),
       });
+      await this.db.update("matches", m.id, { last_activity_at: now() });
+    }
     const theirs = await this.arrows(opp, body.set_number);
     const oppName = opp ? await this.name(opp.user_id) : "Opponent";
     if (!theirs.length) {
-      if (opp) {
+      if (opp && !saved.length) {
         this.notify(opp.user_id, {
           type: "opponent_score_submitted",
           match_id: m.id,
@@ -606,30 +614,52 @@ export class Domain {
     }
     return this.match(m.id);
   }
+  async reconcileTotal(m) {
+    if (m.status !== "active" || m.challenge?.scoring !== "total") return m;
+    const child = await this.child(m);
+    if (child) {
+      if (child.status === "active") await this.reconcileTotal(child);
+      const ready = await this.match(child.id);
+      if (ready.status === "complete")
+        await this.finish(
+          m,
+          ready.participants.find((p) => p.result === "win")?.user_id ?? null,
+        );
+      return this.match(m.id);
+    }
+    const human = m.participants.filter((p) => !p.is_bot);
+    if (human.length !== 2 || !human.every((p) => p.submitted_at)) return m;
+    if (human[0].final_score !== human[1].final_score) {
+      await this.finish(
+        m,
+        human[0].final_score > human[1].final_score
+          ? human[0].user_id
+          : human[1].user_id,
+      );
+    } else if (m.challenge.challenge_kind === "tiebreak") {
+      for (const p of human) {
+        await this.db.update("match_participants", p.id, {
+          submitted_at: null,
+          final_score: null,
+        });
+        await this.db.run("DELETE FROM arrow_scores WHERE participant_id=?", [
+          p.id,
+        ]);
+      }
+      await this.db.update("matches", m.id, { last_activity_at: now() });
+      if (m.parent_match_id)
+        await this.notifyTiebreak(await this.match(m.parent_match_id), m);
+    } else await this.tiebreak(m);
+    return this.match(m.id);
+  }
   async status(id, uid) {
-    let m = await this.reconcile(await this.match(id, uid));
+    let m = await this.reconcile(
+      await this.reconcileTotal(await this.match(id, uid)),
+    );
     let [me, opp] = this.pair(m, uid);
     const scoring = m.challenge?.scoring || "total";
     const waiting = m.status === "waiting";
     let child = await this.child(m);
-    if (
-      m.status === "active" &&
-      scoring === "total" &&
-      !child &&
-      opp &&
-      me.submitted_at &&
-      opp.submitted_at
-    ) {
-      if (me.final_score === opp.final_score) child = await this.tiebreak(m);
-      else {
-        await this.finish(
-          m,
-          me.final_score > opp.final_score ? uid : opp.user_id,
-        );
-        m = await this.match(id, uid);
-        [me, opp] = this.pair(m, uid);
-      }
-    }
     const tbRequired =
       child != null && child.status !== "complete" && m.status !== "complete";
     const maps = await this.setMaps(m),
@@ -670,14 +700,10 @@ export class Domain {
     const [tbMe, tbOpp] = child ? this.pair(child, uid) : [null, null];
     const myTb = setTb
       ? ((await this.arrows(me, 0))[0]?.value ?? null)
-      : tbMe?.final_score != null && tbOpp?.final_score != null
-        ? tbMe.final_score
-        : null;
+      : (tbMe?.final_score ?? null);
     const oppTb = setTb
       ? ((await this.arrows(opp, 0))[0]?.value ?? null)
-      : tbMe?.final_score != null && tbOpp?.final_score != null
-        ? tbOpp.final_score
-        : null;
+      : (tbOpp?.final_score ?? null);
     const theirRows =
       scoring === "sets" ? await this.arrows(opp, setTb ? 0 : current) : [];
     const mineRows =
@@ -691,7 +717,11 @@ export class Domain {
           : Boolean(me.submitted_at);
     const oppSubmitted =
       !waiting &&
-      (scoring === "sets" ? theirRows.length > 0 : Boolean(opp?.submitted_at));
+      (tbRequired
+        ? Boolean(tbOpp?.submitted_at)
+        : scoring === "sets"
+          ? theirRows.length > 0
+          : Boolean(opp?.submitted_at));
     const oppName = opp ? await this.name(opp.user_id) : "Opponent";
     let judge = "Shoot your arrows, then submit your score.";
     if (waiting) judge = "Waiting for opponent to join…";
@@ -713,7 +743,7 @@ export class Domain {
       scoring: tbRequired ? "tiebreak" : scoring,
       my_score: scoring === "total" ? me.final_score : null,
       opp_score:
-        scoring === "total" && (oppSubmitted || m.status === "complete")
+        scoring === "total" && (opp?.submitted_at || m.status === "complete")
           ? (opp?.final_score ?? null)
           : null,
       my_submitted: mySubmitted,
@@ -858,6 +888,7 @@ export class Domain {
       });
       const next = await this.newMatch(ch, [uid, opp.user_id], {
         status: "waiting",
+        rematch_of_match_id: m.id,
       });
       await this.db.update("matches", m.id, {
         rematch_status: "proposed",
@@ -889,7 +920,8 @@ export class Domain {
       const candidates = await this.db.all(
         "SELECT m.id FROM matches m JOIN challenges c ON c.id=m.challenge_id WHERE m.status='waiting' AND c.challenge_kind='rematch' ORDER BY m.created_at DESC",
       );
-      let found;
+      const linked = [],
+        legacy = [];
       for (const row of candidates) {
         const n = await this.match(row.id);
         if (
@@ -898,9 +930,25 @@ export class Domain {
             .sort()
             .join() === ids
         ) {
-          found = n;
-          break;
+          if (n.rematch_of_match_id === m.id) linked.push(n);
+          else if (!n.rematch_of_match_id) legacy.push(n);
         }
+      }
+      let found = linked[0];
+      if (linked.length > 1) fail(409, "Ambiguous rematch proposal");
+      if (!found && legacy.length) {
+        const originals = await this.proposalSources(legacy[0]);
+        if (
+          legacy.length !== 1 ||
+          originals.length !== 1 ||
+          originals[0].id !== m.id
+        )
+          fail(409, "Ambiguous legacy rematch proposal");
+        found = legacy[0];
+        await this.db.update("matches", found.id, {
+          rematch_of_match_id: m.id,
+        });
+        found.rematch_of_match_id = m.id;
       }
       if (!found) fail(400, "Not a pending rematch");
       m = found;
@@ -949,30 +997,17 @@ export class Domain {
         match_type: c.match_type,
       };
     }
-    const proposer = m.participants.find((p) => p.is_creator)?.user_id;
-    const originals = await this.db.all(
-      "SELECT id FROM matches WHERE status='complete' AND rematch_status='proposed' AND rematch_proposed_by=? ORDER BY completed_at DESC",
-      [proposer],
-    );
-    for (const row of originals) {
-      const original = await this.match(row.id);
-      if (
-        original.participants
-          .map((p) => p.user_id)
-          .sort()
-          .join() ===
-        m.participants
-          .map((p) => p.user_id)
-          .sort()
-          .join()
-      ) {
-        await this.db.update("matches", original.id, {
-          rematch_status: null,
-          rematch_proposed_by: null,
-        });
-        break;
-      }
+    let sourceId = m.rematch_of_match_id;
+    if (!sourceId) {
+      const sources = await this.proposalSources(m);
+      if (sources.length > 1) fail(409, "Ambiguous legacy rematch proposal");
+      sourceId = sources[0]?.id;
     }
+    if (sourceId)
+      await this.db.update("matches", sourceId, {
+        rematch_status: null,
+        rematch_proposed_by: null,
+      });
     for (const p of m.participants) {
       await this.db.run("DELETE FROM arrow_scores WHERE participant_id=?", [
         p.id,
@@ -989,5 +1024,27 @@ export class Domain {
           await this.name(uid),
       });
     return { status: action === "cancel" ? "cancelled" : "declined" };
+  }
+  async proposalSources(rematch) {
+    const proposer = rematch.participants.find((p) => p.is_creator)?.user_id;
+    const ids = rematch.participants
+      .map((p) => p.user_id)
+      .sort()
+      .join();
+    const sources = [];
+    for (const row of await this.db.all(
+      "SELECT id FROM matches WHERE status='complete' AND rematch_status='proposed' AND rematch_proposed_by=?",
+      [proposer],
+    )) {
+      const original = await this.match(row.id);
+      if (
+        original.participants
+          .map((p) => p.user_id)
+          .sort()
+          .join() === ids
+      )
+        sources.push(original);
+    }
+    return sources;
   }
 }

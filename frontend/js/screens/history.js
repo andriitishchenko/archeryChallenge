@@ -22,7 +22,10 @@ function saveToHistory(ms) {
   localStorage.setItem('arrowmatch_history', JSON.stringify(STATE.history));
 }
 
+let _historyRefreshSeq = 0;
+EventBus.on(EVENT_TYPES.APP_SESSION_CLEARED, () => { _historyRefreshSeq++; });
 async function refreshHistory() {
+  const seq = ++_historyRefreshSeq, identity = STATE.userId;
   let serverAchievements = null;
   let serverRanking = null;
   try {
@@ -31,6 +34,7 @@ async function refreshHistory() {
       api('GET', '/api/achievements'),
       api('GET', '/api/ranking/me'),
     ]);
+    if (seq !== _historyRefreshSeq || identity !== STATE.userId) return;
     if (histData) {
       STATE.history = histData.map(h => ({
         id:              h.match_id,
@@ -50,6 +54,7 @@ async function refreshHistory() {
     if (achData) serverAchievements = achData;
     if (rankingData) serverRanking = rankingData;
   } catch {}
+  if (seq !== _historyRefreshSeq || identity !== STATE.userId) return;
 
   renderStats(serverRanking);
   renderAchievements(serverAchievements);
@@ -60,7 +65,7 @@ function renderStats(serverRanking = null) {
   const avgScore = serverRanking?.avg_score || 0;
   const wins = serverRanking?.wins || 0;
   const rating = serverRanking?.rating || 0;
-  document.getElementById('stat-avg').textContent  = avgScore || '—';
+  document.getElementById('stat-avg').textContent  = serverRanking?.matches_played ? avgScore : '—';
   document.getElementById('stat-wins').textContent = wins;
   document.getElementById('stat-rank').textContent = rating;
 }
@@ -118,7 +123,7 @@ function renderHistoryList() {
       <div class="hi-info">
         <div class="hi-matchup">${myName} <span class="hi-vs">vs</span> ${oppName}</div>
         <div class="hi-score-line">${scoreStr}</div>
-        <div class="hi-meta">${h.dist || '—'} · ${scoring} · ${formatDate(new Date(h.date))}</div>
+        <div class="hi-meta">${h.dist || '—'} · ${scoring} · ${formatDate(parseServerDate(h.date))}</div>
       </div>
       <div class="hi-result-label ${h.result}">${h.result.toUpperCase()}</div>
     </div>`;

@@ -9,9 +9,13 @@ export const resetHash = (token) =>
 export function trimPassword(value) {
   const bytes = Buffer.from(value);
   if (bytes.length <= 72) return value;
-  return new TextDecoder("utf-8", { fatal: false })
-    .decode(bytes.subarray(0, 72))
-    .replace(/\uFFFD$/, "");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for (let end = 72; end >= 69; end--) {
+    try {
+      return decoder.decode(bytes.subarray(0, end));
+    } catch {}
+  }
+  throw new Error("Invalid password encoding");
 }
 export const hashPassword = (password) =>
   bcrypt.hash(trimPassword(password), 12);
@@ -22,14 +26,30 @@ export function tokens(user, c) {
     user_id: user.id,
     is_guest: Boolean(user.is_guest),
     token_type: "bearer",
-    access_token: jwt.sign({ sub: user.id, type: "access" }, c.SECRET_KEY, {
-      algorithm: "HS256",
-      expiresIn: c.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    }),
-    refresh_token: jwt.sign({ sub: user.id, type: "refresh" }, c.SECRET_KEY, {
-      algorithm: "HS256",
-      expiresIn: c.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-    }),
+    access_token: jwt.sign(
+      {
+        sub: user.id,
+        type: "access",
+        credential_version: user.credential_version ?? 0,
+      },
+      c.SECRET_KEY,
+      {
+        algorithm: "HS256",
+        expiresIn: c.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+      },
+    ),
+    refresh_token: jwt.sign(
+      {
+        sub: user.id,
+        type: "refresh",
+        credential_version: user.credential_version ?? 0,
+      },
+      c.SECRET_KEY,
+      {
+        algorithm: "HS256",
+        expiresIn: c.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+      },
+    ),
   };
 }
 export function tokenUser(token, c, type = "access") {
@@ -42,6 +62,19 @@ export function tokenUser(token, c, type = "access") {
     return null;
   }
 }
+export async function acceptsToken(token, user, c, type = "access") {
+  if (!user) return false;
+  try {
+    const claims = jwt.verify(token, c.SECRET_KEY, { algorithms: ["HS256"] });
+    return (
+      claims.type === type &&
+      claims.sub === user.id &&
+      (claims.credential_version ?? 0) === (user.credential_version ?? 0)
+    );
+  } catch {
+    return false;
+  }
+}
 export async function currentUser(req, db, c, optional = false) {
   const uid = req.headers.authorization?.startsWith("Bearer ")
     ? tokenUser(req.headers.authorization.slice(7), c)
@@ -52,6 +85,13 @@ export async function currentUser(req, db, c, optional = false) {
   }
   const user = decode(await db.get("SELECT * FROM users WHERE id=?", [uid]));
   if (!user && !optional) fail(404, "User not found");
+  if (
+    user &&
+    !(await acceptsToken(req.headers.authorization.slice(7), user, c))
+  ) {
+    if (optional) return null;
+    fail(401, "Invalid or expired token");
+  }
   return user;
 }
 export class RateLimiter {

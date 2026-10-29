@@ -39,6 +39,7 @@ EventBus.on(EVENT_TYPES.WS_TIEBREAK_STARTED, ({ matchId: tbMatchId, parentMatchI
   ms._tiebreakRequired  = true;
   ms._tiebreakSubmitted = false;
   ms._tiebreakMatchId   = tbMatchId;
+  ms._tiebreakInput = [];
 
   if (STATE.currentMatchId !== matchId) {
     saveMatchState();
@@ -60,7 +61,9 @@ EventBus.on(EVENT_TYPES.WS_TIEBREAK_STARTED, ({ matchId: tbMatchId, parentMatchI
 
 async function checkTotalComplete() {
   const ms    = STATE.matchState;
+  if (!ms || ms.complete) return;
   const count = ms._tiebreakRequired ? 1 : ms.arrowCount;
+  const wasTiebreak = ms._tiebreakRequired;
   if (!arrowValues.slice(0, count).every(v => v !== null)) return;
   if (ms._totalSubmitting) return;
 
@@ -92,7 +95,10 @@ async function checkTotalComplete() {
   }
 
   const result = await _submitScoreToServer(arrowValues.slice(0, count));
-  if (!result) { ms._totalSubmitting = false; _setNumpadDisabled(false); return; }
+  if (STATE.activeMatches[ms.id] !== ms || ms.complete) return;
+  const isActive = STATE.currentMatchId === ms.id;
+  if (!result) { ms._totalSubmitting = false; if (isActive) _setNumpadDisabled(false); return; }
+  if (!isActive) { ms._totalSubmitting = false; await _fetchAndResolveMatch(ms.id); return; }
 
   if (result.scoring === 'tiebreak' || result.tiebreak_required) {
     if (result.tiebreak_waiting) {
@@ -113,7 +119,8 @@ async function checkTotalComplete() {
     ms._tiebreakRequired  = true;
     ms._tiebreakSubmitted = false;  // player still needs to shoot
     ms._tiebreakMatchId   = result.tiebreak_match_id || null;
-    ms._totalMyScore      = myScore;
+    if (!wasTiebreak) ms._totalMyScore = myScore;
+    ms._tiebreakInput = [];
     // Reset to 1-arrow tiebreak input
     arrowValues       = [null];
     activeArrowIndex  = 0;
@@ -127,11 +134,13 @@ async function checkTotalComplete() {
 
   if (result.match_complete) {
     _setStatus('');
-    return; // APP_MATCH_COMPLETE fires via WS_MATCH_COMPLETE → _fetchAndResolveMatch
+    await _fetchAndResolveMatch(ms.id);
+    return;
   }
 
   _setStatus(`Score submitted (${myScore}). Waiting for ${escHtml(ms.oppName)}…`);
   ms._totalMyScore = myScore;
+  await _fetchAndResolveMatch(ms.id);
 }
 
 // ── Bot tiebreak ──────────────────────────────────────────────────────────────

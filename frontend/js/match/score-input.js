@@ -44,7 +44,7 @@ function _scheduleScoreSubmission(callback) {
 }
 
 EventBus.on(EVENT_TYPES.APP_MATCH_STARTED, ({ matchState, restored, background }) => {
-  _cancelPendingScoreSubmission();
+  if (!background) _cancelPendingScoreSubmission();
   // On a page reload, wait for the authoritative status response before
   // rendering. The dashboard can briefly contain stale pre-tiebreak data.
   if (background || restored) {
@@ -135,7 +135,7 @@ EventBus.on(EVENT_TYPES.APP_MATCH_COMPLETE, ({ wasDisplayed, myScore, oppScore, 
   document.getElementById('complete-icon').textContent   = icon;
   document.getElementById('complete-title').textContent  = title;
   document.getElementById('match-complete').classList.remove('hidden');
-  _setNumpadDisabled(false);
+  _setNumpadDisabled(true);
   _setStatus('');
   document.getElementById('forfeit-btn')?.classList.add('hidden');
 });
@@ -255,7 +255,7 @@ function renderMatchScene() {
 
   if (isTotal) {
     buildArrowRows(arrowCount);
-    const savedValues = isTiebreak ? [] : ms.arrowValues;
+    const savedValues = isTiebreak ? (ms._tiebreakInput || []) : (ms.arrowValues || []);
     arrowValues      = savedValues.length ? [...savedValues] : new Array(arrowCount).fill(null);
     activeArrowIndex = arrowValues.findIndex(v => v === null);
     if (activeArrowIndex === -1) activeArrowIndex = arrowCount - 1;
@@ -264,11 +264,10 @@ function renderMatchScene() {
     if (isTiebreak) _setStatus('Sudden death — shoot one arrow! Highest wins.');
   } else {
     buildSetArrowRow(isSetTiebreak ? 1 : 3);
-    arrowValues = isSetTiebreak
-      ? [null]
-      : (ms.setArrowValues.length ? [...ms.setArrowValues] : new Array(3).fill(null));
+    arrowValues = ms.setArrowValues?.length
+      ? [...ms.setArrowValues] : new Array(isSetTiebreak ? 1 : 3).fill(null);
     activeArrowIndex = arrowValues.findIndex(v => v === null);
-    if (activeArrowIndex === -1) activeArrowIndex = 2;
+    if (activeArrowIndex === -1) activeArrowIndex = arrowValues.length - 1;
     refreshSetArrowCells();
     document.getElementById('set-my-name').textContent  = ms.myName;
     document.getElementById('set-opp-name').textContent = ms.oppName;
@@ -293,6 +292,9 @@ function renderMatchScene() {
     _forfeitConfirming = false;
     if (_forfeitTimer) { clearTimeout(_forfeitTimer); _forfeitTimer = null; }
   }
+  _setNumpadDisabled(Boolean(ms._tiebreakSubmitted || ms._pendingTiebreak
+    || ms._pendingSetNumber !== undefined || ms._totalSubmitting || ms._setSubmitting || ms._tiebreakSubmitting
+    || (!ms.isBot && ms.id === ms.challengeId)));
 }
 
 function _resetRematchUI() {
@@ -414,6 +416,7 @@ function refreshSetScore() {
 // ── Numpad handlers ───────────────────────────────────────────────────────────
 
 function numInput(val) {
+  if (_inputLocked(STATE.matchState)) return;
   if (STATE.matchState?.scoring === 'sets') numInputSet(val);
   else                                      numInputTotal(val);
   saveMatchState();
@@ -426,6 +429,7 @@ function numInputTotal(val) {
   const prevIdx = activeArrowIndex;
   arrowValues[activeArrowIndex] = val;
   if (!ms._tiebreakRequired) ms.arrowValues = [...arrowValues];
+  else ms._tiebreakInput = [...arrowValues];
   const next = arrowValues.findIndex(v => v === null);
   activeArrowIndex = next === -1 ? count - 1 : next;
   refreshArrowCells();
@@ -439,7 +443,7 @@ function numInputTotal(val) {
     // Leave a short correction window after the final tap. This matters on
     // touch devices where an accidental tap otherwise submits immediately
     // and disables DEL before the player can correct it.
-    _scheduleScoreSubmission(() => checkTotalComplete());
+    _scheduleScoreSubmission(() => { if (STATE.matchState === ms) checkTotalComplete(); });
   }
 }
 
@@ -474,7 +478,7 @@ function numInputSet(val) {
 function numDel() {
   _cancelPendingScoreSubmission();
   const ms = STATE.matchState;
-  if (!ms || ms.complete || ms._totalSubmitting || ms._setSubmitting || ms._tiebreakSubmitting) return;
+  if (_inputLocked(ms)) return;
   let target = activeArrowIndex;
   if (arrowValues[target] === null) {
     for (let i = target - 1; i >= 0; i--) {
@@ -486,7 +490,7 @@ function numDel() {
 
 function deleteCell(idx) {
   const ms = STATE.matchState;
-  if (!ms || ms.complete || ms._totalSubmitting || ms._setSubmitting || ms._tiebreakSubmitting) return;
+  if (_inputLocked(ms)) return;
   if (!Number.isInteger(idx) || idx < 0 || idx >= arrowValues.length || arrowValues[idx] === null) return;
 
   _cancelPendingScoreSubmission();
@@ -495,7 +499,7 @@ function deleteCell(idx) {
     ms.setArrowValues = [...arrowValues];
   } else if (!ms._tiebreakRequired) {
     ms.arrowValues = [...arrowValues];
-  }
+  } else ms._tiebreakInput = [...arrowValues];
   activeArrowIndex = idx;
   _sendLiveArrowPreview(ms, arrowValues, idx, null);
   if (ms.isBot) {
@@ -513,6 +517,12 @@ function deleteCell(idx) {
     updateTotalSum();
   }
   saveMatchState();
+}
+
+function _inputLocked(ms) {
+  return !ms || ms.complete || ms._totalSubmitting || ms._setSubmitting || ms._tiebreakSubmitting
+    || ms._tiebreakSubmitted || ms._pendingTiebreak || ms._pendingSetNumber !== undefined
+    || (!ms.isBot && ms.id === ms.challengeId);
 }
 
 // ── Score submission ──────────────────────────────────────────────────────────
@@ -540,6 +550,7 @@ async function _submitScoreToServer(arrows) {
       : ms.id;
     return await api('POST', `/api/matches/${targetMatchId}/score`, { arrows: clean });
   } catch (e) {
+    if (STATE.matchState !== ms) { showToast(e.message || 'Could not submit score', 'error'); return null; }
     if (e?.status === 404) {
       _setNumpadDisabled(true);
       _setStatus('This match is no longer available.');

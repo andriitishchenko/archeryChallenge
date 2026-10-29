@@ -10,15 +10,29 @@ export const fail = (status, message) => {
   throw new HttpError(status, message);
 };
 const score = z.number().int().min(0).max(10);
+const email = z
+  .string()
+  .trim()
+  .pipe(z.email())
+  .transform((value) => {
+    const at = value.lastIndexOf("@");
+    return value.slice(0, at + 1) + value.slice(at + 1).toLowerCase();
+  });
+const password = z
+  .string()
+  .refine(
+    (value) => [...value].length >= 8,
+    "Password must be at least 8 characters",
+  );
 export const schemas = {
   register: z.object({
-    email: z.email(),
-    password: z.string().min(8),
+    email,
+    password,
     existing_user_id: z.string().nullable().optional(),
   }),
-  login: z.object({ email: z.email(), password: z.string() }),
-  forgot: z.object({ email: z.email() }),
-  reset: z.object({ token: z.string(), password: z.string().min(8) }),
+  login: z.object({ email, password: z.string() }),
+  forgot: z.object({ email }),
+  reset: z.object({ token: z.string(), password }),
   refresh: z.object({ refresh_token: z.string() }),
   profile: z.object({
     name: z.string().trim().min(1).max(64),
@@ -114,6 +128,10 @@ export function sanitizeFilters(raw) {
     )
       return null;
     result[key] = raw[key];
+  }
+  if (raw.country != null) {
+    if (typeof raw.country !== "string" || raw.country.length > 64) return null;
+    result.country = raw.country.trim();
   }
   return result;
 }

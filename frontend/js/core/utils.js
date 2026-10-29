@@ -77,6 +77,14 @@ function formatDate(date) {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+function parseServerDate(value) {
+  if (typeof value === 'string') {
+    const normalized = value.replace(' ', 'T');
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalized)) return new Date(`${normalized}Z`);
+  }
+  return new Date(value);
+}
+
 function loadCountries() {
   const countries = [
     'Afghanistan','Albania','Algeria','Argentina','Armenia','Australia','Austria','Azerbaijan',

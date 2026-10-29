@@ -33,6 +33,14 @@ EventBus.on(EVENT_TYPES.APP_SCENE_CHANGE, ({ scene }) => {
 // ── Matchmaking ───────────────────────────────────────────────────────────────
 
 let _matchmakingPending = false;
+let _matchmakingRequest = 0;
+let _challengeListRefreshSeq = 0;
+EventBus.on(EVENT_TYPES.APP_SESSION_CLEARED, () => {
+  _matchmakingPending = false;
+  _matchmakingRequest++;
+  _myChallengesRefreshSeq++;
+  _challengeListRefreshSeq++;
+});
 
 EventBus.on(EVENT_TYPES.WS_MM_STATUS, ({ message }) => {
   const statusEl = document.getElementById('find-status');
@@ -83,6 +91,7 @@ EventBus.on(EVENT_TYPES.WS_MM_ERROR, ({ message }) => {
 function findOpponent() {
   if (!STATE.profile) { showToast('Complete your profile first', 'error'); showScene('settings'); return; }
   _matchmakingPending = true;
+  const request = ++_matchmakingRequest;
   const btn = document.querySelector('.find-btn');
   btn.disabled    = true;
   btn.textContent = 'Searching…';
@@ -96,7 +105,7 @@ function findOpponent() {
     country:     STATE.profile.country,
   });
   setTimeout(() => {
-    if (_matchmakingPending && document.querySelector('.find-btn')?.disabled) {
+    if (request === _matchmakingRequest && _matchmakingPending && document.querySelector('.find-btn')?.disabled) {
       _fallbackFindOpponent();
     }
   }, 15000);
@@ -104,6 +113,7 @@ function findOpponent() {
 
 function _fallbackFindOpponent() {
   _matchmakingPending = false;
+  const request = ++_matchmakingRequest;
   disconnectMatchmaking();
   const statusEl = document.getElementById('find-status');
   const btn      = document.querySelector('.find-btn');
@@ -114,6 +124,7 @@ function _fallbackFindOpponent() {
   let idx = 0;
   if (statusEl) statusEl.innerHTML = `<span class="spinner"></span> ${messages[0]}`;
   const t = setInterval(() => {
+    if (request !== _matchmakingRequest) { clearInterval(t); return; }
     idx++;
     if (idx >= messages.length) {
       clearInterval(t);
@@ -129,6 +140,7 @@ function _fallbackFindOpponent() {
 // ── Challenge List ────────────────────────────────────────────────────────────
 
 async function refreshChallengeList() {
+  const refreshSeq = ++_challengeListRefreshSeq;
   const container = document.getElementById('challenge-list');
   container.innerHTML = `<div class="empty-state"><span class="spinner"></span></div>`;
   try {
@@ -140,10 +152,12 @@ async function refreshChallengeList() {
     f.dist.forEach(v   => params.append('dist', v));
     if (f.country) params.set('country', f.country);
     const data = await api('GET', `/api/challenges?${params}`);
+    if (refreshSeq !== _challengeListRefreshSeq) return;
     if (data) { STATE.challenges = data; renderChallengeList(); return; }
   } catch (e) {
     console.warn('Could not load challenges:', e.message);
   }
+  if (refreshSeq !== _challengeListRefreshSeq) return;
   if (STATE.challenges.length === 0) STATE.challenges = generateMockChallenges();
   renderChallengeList();
 }
@@ -166,7 +180,7 @@ function _renderChallengeCard(c) {
   const skill  = c.creator_skill_level || c.skillLevel || '—';
   const dist   = c.distance || '—';
   const msg    = c.invite_message || c.msg || '';
-  const date   = new Date(c.created_at || c.createdAt);
+  const date   = parseServerDate(c.created_at || c.createdAt);
   return `
   <div class="challenge-card" onclick="joinChallenge('${c.id}')">
     <div class="ch-card-top">
@@ -204,8 +218,9 @@ async function joinChallenge(id) {
       return;
     }
   } catch (e) {
-    if (e.status !== 404) { showToast(e.message || 'Could not join', 'error'); return; }
+    if (![0, 404].includes(e.status) || !id.startsWith('mock-')) { showToast(e.message || 'Could not join', 'error'); return; }
   }
+  if (!id.startsWith('mock-')) { showToast('Could not join. Reconnect and try again.', 'error'); return; }
   const ch = STATE.challenges.find(c => c.id === id) || generateMockOpponent(id);
   startMatch({
     id:         ch.id,        matchId:    ch.matchId,
@@ -214,6 +229,7 @@ async function joinChallenge(id) {
     distance:   ch.distance  || '30m',
     arrowCount: ch.arrow_count || ch.arrowCount || 18,
     match_type: ch.match_type,
+    isBot: true,
   });
 }
 
@@ -300,12 +316,17 @@ async function createChallenge() {
   let challengeId;
   try {
     const data = await api('POST', '/api/challenges', payload);
+    if (!data) throw Object.assign(new Error('Could not connect'), { status: 0 });
     challengeId = data.id;
     STATE.myChallenges.unshift(data);
-  } catch {
+  } catch (error) {
+    if (error.status !== 0) { showToast(error.message || 'Could not create challenge', 'error'); return; }
     challengeId = `local-${Date.now()}`;
-    STATE.myChallenges.unshift({ id: challengeId, ...payload, created_at: new Date().toISOString() });
-    showToast('Created locally (offline)', 'info');
+    STATE.myChallenges.unshift({ id: challengeId, ...payload, is_active: false, is_local: true, created_at: new Date().toISOString() });
+    localStorage.setItem('arrowmatch_my_challenges', JSON.stringify(STATE.myChallenges));
+    showToast('Saved as a local draft. Reconnect and create it again to share.', 'info');
+    showScene('my-challenges');
+    return;
   }
   localStorage.setItem('arrowmatch_my_challenges', JSON.stringify(STATE.myChallenges));
 
@@ -340,9 +361,11 @@ async function refreshMyChallenges() {
   let challenges = [];
   try {
     const data = await api('GET', '/api/my-challenges');
-    if (Array.isArray(data)) challenges = data;
+    if (Array.isArray(data)) challenges = [...data, ...STATE.myChallenges.filter(c => c.is_local)];
+    else challenges = STATE.myChallenges;
   } catch (e) {
     console.warn('Could not load my challenges:', e.message);
+    challenges = STATE.myChallenges;
   }
 
   // A completion event can trigger a newer refresh while an older request is
@@ -356,7 +379,8 @@ async function refreshMyChallenges() {
   for (const ch of challenges) {
     if (!ch.match_id || ch.rematch_pending) continue;
     const existing = STATE.activeMatches[ch.match_id];
-    STATE.activeMatches[ch.match_id] = {
+    const updated = {
+      ...existing,
       arrowValues:    existing?.arrowValues    || [],
       setArrowValues: existing?.setArrowValues || [],
       setMyScore:     existing?.setMyScore     || 0,
@@ -385,8 +409,8 @@ async function refreshMyChallenges() {
       _tiebreakSubmitted: existing?._tiebreakSubmitted || false,
       _pendingSetNumber:  existing?._pendingSetNumber,
       _pendingTiebreak:   existing?._pendingTiebreak   || false,
-      _tiebreak:          existing?._tiebreak           || false,
     };
+    STATE.activeMatches[ch.match_id] = existing ? Object.assign(existing, updated) : updated;
   }
 
   const serverMatchIds = new Set(challenges.filter(c => c.match_id).map(c => c.match_id));
@@ -466,7 +490,7 @@ function _renderMyChCard(ch) {
 
   const actions = `
     <div class="my-ch-actions">
-      ${ch.is_private ? `<button class="btn-sm btn-copy" onclick="copyPrivateLink('${ch.id}')">Copy Link</button>` : ''}
+      ${ch.is_private && !ch.is_local ? `<button class="btn-sm btn-copy" onclick="copyPrivateLink('${ch.id}')">Copy Link</button>` : ''}
       <button class="btn-sm btn-danger" onclick="deleteChallenge('${ch.id}')">Delete</button>
     </div>`;
 
@@ -504,7 +528,8 @@ async function acceptRematchFromList(rematchMatchId) {
 
 async function declineRematchFromList(rematchMatchId) {
   try {
-    await api('POST', `/api/matches/${rematchMatchId}/rematch/decline`);
+    const data = await api('POST', `/api/matches/${rematchMatchId}/rematch/decline`);
+    if (!data) throw new Error('Could not decline rematch');
     showToast('Rematch declined', 'info');
     refreshMyChallenges();
   } catch (e) {
@@ -514,7 +539,8 @@ async function declineRematchFromList(rematchMatchId) {
 
 async function cancelRematchFromList(rematchMatchId) {
   try {
-    await api('POST', `/api/matches/${rematchMatchId}/rematch/cancel`);
+    const data = await api('POST', `/api/matches/${rematchMatchId}/rematch/cancel`);
+    if (!data) throw new Error('Could not cancel rematch');
     delete STATE.pendingRematches[rematchMatchId];
     if (STATE.lastCompletedMatch?._rematchMatchId === rematchMatchId) {
       delete STATE.lastCompletedMatch._rematchMatchId;
@@ -547,7 +573,7 @@ function openWaitingChallenge(challengeId) {
 
 async function deleteChallenge(id) {
   try {
-    await api('DELETE', `/api/challenges/${id}`);
+    if (!STATE.myChallenges.some(ch => ch.id === id && ch.is_local)) await api('DELETE', `/api/challenges/${id}`);
     STATE.myChallenges = STATE.myChallenges.filter(c => c.id !== id);
     localStorage.setItem('arrowmatch_my_challenges', JSON.stringify(STATE.myChallenges));
     showToast('Challenge deleted', 'info');
@@ -565,6 +591,7 @@ function copyPrivateLink(id) {
 // ── Invite link handler ───────────────────────────────────────────────────────
 
 async function handleChallengeLink(code) {
+  if (!STATE.profile) { showScene('settings'); showToast('Complete your profile to join this challenge.', 'info'); return; }
   showToast('Opening challenge…', 'info');
   showUI();
   try {
@@ -598,11 +625,11 @@ async function handleChallengeLink(code) {
         }
       }
     }
-    startMatch({
-      id: code, name: 'Challenger', distance: '30m', scoring: 'total', arrowCount: 18,
-    });
-  } catch {
-    startMatch({ id: code, name: 'Challenger', distance: '30m', scoring: 'total', arrowCount: 18 });
+    showToast('Challenge is unavailable. Reconnect or ask for a new link.', 'error');
+    showScene('list-challenge');
+  } catch (error) {
+    showToast(error.message || 'Could not open challenge', 'error');
+    showScene('list-challenge');
   }
 }
 

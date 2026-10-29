@@ -94,7 +94,7 @@
   <database_schema>
     <tables>
       <users>
-        - id(PK), email, hashed_password, is_guest, created_at, last_seen
+        - id(PK), email, hashed_password, is_guest, created_at, last_seen, credential_version
       </users>
       <password_reset_tokens>
         - id(PK), user_id(FK), token_hash, created_at, expires_at, used_at
@@ -106,7 +106,7 @@
         - id, creator_id(FK), challenge_kind, match_type, discipline, scoring, distance, arrow_count, invite_message, deadline, is_private, is_active, parent_id(FK)
       </challenges>
       <matches>
-        - id, challenge_id(FK→NULL), parent_match_id(FK→NULL), status, created_at, completed_at, first_to_act, rematch_status, rematch_proposed_by
+        - id, challenge_id(FK→NULL), parent_match_id(FK→NULL), rematch_of_match_id(FK→NULL), status, created_at, last_activity_at, completed_at, first_to_act, rematch_status, rematch_proposed_by
       </matches>
       <match_participants>
         - id, match_id(FK), user_id(FK), is_creator, is_bot, final_score, result, submitted_at
