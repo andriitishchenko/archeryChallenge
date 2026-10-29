@@ -68,8 +68,11 @@ Set values in `backend/.env` or the process environment. The process environment
 | Variable | Default | Use |
 | --- | --- | --- |
 | `APP_ENV` | `development` | `development`, `test`, or `production` |
+| `NODE_ENV` | Unset | Used when `APP_ENV` is absent |
 | `SECRET_KEY` | Development placeholder | JWT key; production requires a varied non-placeholder value of at least 32 bytes |
 | `DATABASE_URL` | SQLite at `backend/arrowmatch.db` | `sqlite:///./arrowmatch.db` or a PostgreSQL URL; legacy `postgresql+psycopg://` is accepted |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | Unset / `5432` / unset / unset / unset | PostgreSQL connection fields, used when `DATABASE_URL` is absent; TLS uses `verify-full` |
+| `DB_SCHEMA` | Unset | Existing PostgreSQL schema; lowercase letters, digits, and underscores, with a letter or underscore first; excludes other schemas from the search path |
 | `CORS_ORIGINS` | Localhost origins in development; empty in production | Comma-separated origins; production accepts explicit HTTPS origins |
 | `DEBUG` | `false` | Expose `/docs`, `/redoc`, and `/openapi.json` |
 | `APP_BASE_URL` | `http://localhost:8000` | Reset-link base URL; production requires HTTPS |

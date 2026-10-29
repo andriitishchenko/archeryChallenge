@@ -3,6 +3,33 @@ import { fileURLToPath } from "node:url";
 export const backendDir = fileURLToPath(new URL("../", import.meta.url));
 dotenv.config({ path: `${backendDir}.env`, quiet: true });
 const developmentSecret = "change-me-in-production-use-long-random-string";
+function databaseUrl(env) {
+  let value = env.DATABASE_URL;
+  if (!value && ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"].some((key) => env[key] !== undefined)) {
+    for (const key of ["DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"])
+      if (!env[key] || env[key] === "<pass>") throw new Error(`${key} is required`);
+    const port = Number(env.DB_PORT || 5432);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid DB_PORT");
+    const url = new URL("postgresql://localhost");
+    url.hostname = env.DB_HOST;
+    url.port = String(port);
+    url.username = encodeURIComponent(env.DB_USER);
+    url.password = encodeURIComponent(env.DB_PASSWORD);
+    url.pathname = `/${encodeURIComponent(env.DB_NAME)}`;
+    url.searchParams.set("sslmode", "verify-full");
+    value = url.href;
+  }
+  value = (value || `sqlite:///${backendDir}arrowmatch.db`).replace("postgresql+psycopg:", "postgresql:");
+  if (env.DB_SCHEMA) {
+    if (!/^[a-z_][a-z0-9_]{0,62}$/.test(env.DB_SCHEMA)) throw new Error("Invalid DB_SCHEMA");
+    const url = new URL(value);
+    if (!["postgres:", "postgresql:"].includes(url.protocol)) throw new Error("DB_SCHEMA requires PostgreSQL");
+    if (url.searchParams.has("options")) throw new Error("DB_SCHEMA conflicts with DATABASE_URL options");
+    url.searchParams.set("options", `-c search_path=${env.DB_SCHEMA}`);
+    value = url.href;
+  }
+  return value;
+}
 export function loadConfig(env = process.env) {
   const bool = (key, fallback) => {
     const value = String(env[key] ?? fallback)
@@ -13,11 +40,9 @@ export function loadConfig(env = process.env) {
     throw new Error(`${key} must be a boolean value`);
   };
   const c = {
-    APP_ENV: env.APP_ENV || "development",
+    APP_ENV: env.APP_ENV || env.NODE_ENV || "development",
     SECRET_KEY: env.SECRET_KEY || developmentSecret,
-    DATABASE_URL: (
-      env.DATABASE_URL || `sqlite:///${backendDir}arrowmatch.db`
-    ).replace("postgresql+psycopg:", "postgresql:"),
+    DATABASE_URL: databaseUrl(env),
     DEBUG: bool("DEBUG", false),
     APP_BASE_URL: (env.APP_BASE_URL || "http://localhost:8000").replace(
       /\/$/,
