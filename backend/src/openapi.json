@@ -165,6 +165,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Password recovery is disabled"
           }
         }
       }
@@ -207,6 +210,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Password recovery is disabled"
           }
         }
       }

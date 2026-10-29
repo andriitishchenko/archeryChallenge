@@ -26,12 +26,14 @@ const production = {
 test("hosting DB variables use TLS, encoded credentials, and an explicit schema", () => {
   const env = { ...production, APP_ENV: undefined, NODE_ENV: "production", DATABASE_URL: undefined,
     DB_HOST: "db.arrowmatch.com", DB_PORT: "5432", DB_NAME: "arrowmatch_app",
-    DB_USER: "arrowmatch_app", DB_PASSWORD: "p@ss:/#?%word", DB_SCHEMA: "match" };
+    DB_USER: " arrowmatch_app ", DB_PASSWORD: "p@ss:/#?%word", DB_SCHEMA: "match" };
   const config = loadConfig(env);
   const url = new URL(config.DATABASE_URL);
   assert.equal(config.APP_ENV, "production");
   assert.equal(url.hostname, env.DB_HOST);
   assert.equal(decodeURIComponent(url.password), env.DB_PASSWORD);
+  assert.equal(url.username, "arrowmatch_app");
+  assert.throws(() => loadConfig({ ...env, DB_USER: " " }), /DB_USER/);
   assert.equal(url.pathname, "/arrowmatch_app");
   assert.equal(url.searchParams.get("sslmode"), "verify-full");
   assert.equal(url.searchParams.get("options"), "-c search_path=match");
@@ -50,6 +52,15 @@ test("safe production settings and same-origin mode are accepted", () => {
     loadConfig({ ...production, CORS_ORIGINS: "" }).CORS_ORIGINS,
     [],
   );
+});
+
+test("production without mail requires explicit password recovery disablement", () => {
+  const env = { ...production, SMTP_HOST: "", EMAIL_FROM: "", PASSWORD_RESET_ENABLED: "false" };
+  assert.equal(loadConfig(env).PASSWORD_RESET_ENABLED, false);
+  assert.throws(() => loadConfig({ ...env, PASSWORD_RESET_ENABLED: "true" }), /SMTP_HOST.*EMAIL_FROM/);
+  assert.throws(() => loadConfig({ ...env, SECRET_KEY: "weak" }), /SECRET_KEY/);
+  assert.throws(() => loadConfig({ ...env, APP_BASE_URL: "http://localhost" }), /APP_BASE_URL/);
+  assert.throws(() => loadConfig({ ...env, PASSWORD_RESET_ENABLED: "invalid" }), /PASSWORD_RESET_ENABLED/);
 });
 for (const [key, value] of [
   ["SECRET_KEY", "a".repeat(48)],

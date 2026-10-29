@@ -139,6 +139,23 @@ test("profile validation, setup guard, and all enum values round trip", async (t
   }
 });
 
+test("disabled recovery rejects requests without sending mail or changing reset tokens", async (t) => {
+  const f = await fixture(t);
+  const email = "disabled-reset@arrowmatch.com";
+  const user = await f.request("/api/auth/register", { method: "POST", body: { email, password: "original123" } });
+  await f.request("/api/auth/forgot-password", { method: "POST", body: { email } });
+  const token = new URL(f.mail[0].url).hash.slice("#reset_token=".length);
+  const rows = await f.db.all("SELECT * FROM password_reset_tokens");
+  f.config.PASSWORD_RESET_ENABLED = false;
+  for (const address of [email, "unknown@arrowmatch.com"])
+    await f.request("/api/auth/forgot-password", { method: "POST", body: { email: address }, status: 503 });
+  await f.request("/api/auth/reset-password", { method: "POST", body: { token, password: "replacement123" }, status: 503 });
+  assert.equal(f.mail.length, 1);
+  assert.deepEqual(await f.db.all("SELECT * FROM password_reset_tokens"), rows);
+  await f.request("/api/auth/me", { user });
+  await f.request("/api/auth/login", { method: "POST", body: { email, password: "original123" } });
+});
+
 test("password reset hashes tokens, invalidates older links, expires, and consumes once", async (t) => {
   const f = await fixture(t);
   const u = await f.request("/api/auth/register", {

@@ -4,7 +4,7 @@ This index links to current [behavior records](DOCS/behavior/README.md). Planned
 
 | Area | Status | Record |
 | --- | --- | --- |
-| Guest/account auth, password recovery, and profiles | Implemented | [Auth and profiles](DOCS/behavior/auth-challenges.md) |
+| Guest/account auth, optional password recovery, and profiles | Implemented | [Auth and profiles](DOCS/behavior/auth-challenges.md) |
 | Public/private challenges, filters, joining, expiry, and capacity | Implemented | [Challenges](DOCS/behavior/auth-challenges.md) |
 | Total/set scoring, sudden death, forfeit, and inactivity | Implemented | [Matches](DOCS/behavior/matches.md) |
 | User sockets, stored human matchmaking, local bot fallback, and rematches | Implemented | [Realtime](DOCS/behavior/realtime.md) |

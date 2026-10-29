@@ -186,6 +186,7 @@ export async function createApplication({
   // Email transport runs after commit, so a slow SMTP server does not hold a database transaction.
   app.post("/api/auth/forgot-password", async (req, res, next) => {
     try {
+      if (!c.PASSWORD_RESET_ENABLED) fail(503, "Password recovery is unavailable");
       limiter.check(req.socket.remoteAddress);
       const body = parse(schemas.forgot, req.body);
       const reset = await db.transaction(async (tx) => {
@@ -209,6 +210,7 @@ export async function createApplication({
     "/api/auth/reset-password",
     false,
     async ({ req, tx, d }) => {
+      if (!c.PASSWORD_RESET_ENABLED) fail(503, "Password recovery is unavailable");
       const body = parse(schemas.reset, req.body),
         time = now();
       const reset = await tx.get(

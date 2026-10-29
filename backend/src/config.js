@@ -13,7 +13,8 @@ function databaseUrl(env) {
     const url = new URL("postgresql://localhost");
     url.hostname = env.DB_HOST;
     url.port = String(port);
-    url.username = encodeURIComponent(env.DB_USER);
+    if (!env.DB_USER.trim()) throw new Error("DB_USER is required");
+    url.username = encodeURIComponent(env.DB_USER.trim());
     url.password = encodeURIComponent(env.DB_PASSWORD);
     url.pathname = `/${encodeURIComponent(env.DB_NAME)}`;
     url.searchParams.set("sslmode", "verify-full");
@@ -44,6 +45,7 @@ export function loadConfig(env = process.env) {
     SECRET_KEY: env.SECRET_KEY || developmentSecret,
     DATABASE_URL: databaseUrl(env),
     DEBUG: bool("DEBUG", false),
+    PASSWORD_RESET_ENABLED: bool("PASSWORD_RESET_ENABLED", true),
     APP_BASE_URL: (env.APP_BASE_URL || "http://localhost:8000").replace(
       /\/$/,
       "",
@@ -136,19 +138,21 @@ export function validateConfig(c) {
   if (!safeUrl(c.APP_BASE_URL, false)) errors.push("APP_BASE_URL");
   if (c.CORS_ORIGINS.some((o) => !safeUrl(o, true)))
     errors.push("CORS_ORIGINS");
-  if (!c.SMTP_HOST.trim() || placeholder(c.SMTP_HOST.trim()))
-    errors.push("SMTP_HOST");
-  if (!c.SMTP_USE_TLS || c.SMTP_PORT > 65535)
-    errors.push("SMTP_USE_TLS / SMTP_PORT");
-  const sender = c.EMAIL_FROM.match(/(?:^|<)([^<>\s]+@([^<>\s]+))>?$/);
-  if (
-    !sender ||
-    !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(sender[1]) ||
-    placeholder(sender[2])
-  )
-    errors.push("EMAIL_FROM");
-  if (Boolean(c.SMTP_USERNAME.trim()) !== Boolean(c.SMTP_PASSWORD))
-    errors.push("SMTP_USERNAME / SMTP_PASSWORD");
+  if (c.PASSWORD_RESET_ENABLED !== false) {
+    if (!c.SMTP_HOST.trim() || placeholder(c.SMTP_HOST.trim()))
+      errors.push("SMTP_HOST");
+    if (!c.SMTP_USE_TLS || c.SMTP_PORT > 65535)
+      errors.push("SMTP_USE_TLS / SMTP_PORT");
+    const sender = c.EMAIL_FROM.match(/(?:^|<)([^<>\s]+@([^<>\s]+))>?$/);
+    if (
+      !sender ||
+      !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(sender[1]) ||
+      placeholder(sender[2])
+    )
+      errors.push("EMAIL_FROM");
+    if (Boolean(c.SMTP_USERNAME.trim()) !== Boolean(c.SMTP_PASSWORD))
+      errors.push("SMTP_USERNAME / SMTP_PASSWORD");
+  }
   if (errors.length)
     throw new Error(`Invalid production configuration: ${errors.join(", ")}`);
 }

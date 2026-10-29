@@ -79,6 +79,7 @@ Set values in `backend/.env` or the process environment. The process environment
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access-token lifetime |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh-token lifetime |
 | `PASSWORD_RESET_EXPIRE_MINUTES` | `60` | Reset-link lifetime |
+| `PASSWORD_RESET_ENABLED` | `true` | Set to `false` to disable password recovery and start production without SMTP |
 | `SMTP_HOST` / `SMTP_PORT` | Unset / `587` | Reset-email server |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | Unset | Optional paired credentials |
 | `SMTP_USE_TLS` | `true` | Require STARTTLS |
@@ -91,7 +92,7 @@ Set values in `backend/.env` or the process environment. The process environment
 | `MATCH_INACTIVITY_SECONDS` | `172800` | Match inactivity limit, in seconds |
 | `IP` / `PORT` | `0.0.0.0` / `8000` | Listener address and port |
 
-Production requires PostgreSQL with one secure `sslmode` value: `require`, `verify-ca`, or `verify-full`. It also requires a strong secret, `DEBUG=false`, an HTTPS application URL, SMTP with TLS, and a real sender address. Cross-origin deployments require explicit HTTPS origins. A same-origin deployment can leave CORS empty. Invalid production settings stop startup.
+Production requires PostgreSQL with one secure `sslmode` value: `require`, `verify-ca`, or `verify-full`. It also requires a strong secret, `DEBUG=false`, and an HTTPS application URL. With password recovery enabled, SMTP with TLS and a real sender address are required. Without SMTP, set `PASSWORD_RESET_ENABLED=false`. Both password recovery routes then return HTTP 503 without changing reset tokens. Cross-origin deployments require explicit HTTPS origins. A same-origin deployment can leave CORS empty. Invalid production settings stop startup.
 
 The migration creates schema version 6 or verifies and upgrades a matching version-5 database. It preserves existing row values, enum values, and password hashes. Existing tokens remain valid until password recovery changes the credential version. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See [database constraints](DOCS/decisions/architecture.md).
 
