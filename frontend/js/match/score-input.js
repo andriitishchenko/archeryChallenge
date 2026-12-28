@@ -51,23 +51,52 @@ EventBus.on(EVENT_TYPES.APP_MATCH_INPUT_READY, ({ matchId }) => {
 });
 
 function _submitFilledInput(ms) {
+  // Only input of the current stage that the server has not accepted can be sent.
+  if (!ms || ms._unsentStage !== _inputStage(ms)) return;
   if (_pendingScoreSubmitTimer || STATE.matchState !== ms || STATE.currentScene !== 'challenge') return;
   if (_inputLocked(ms) || !arrowValues.length || !arrowValues.every(v => v != null)) return;
   _scheduleScoreSubmission(() => {
     // A match switch cancels the pending submission; this identity guard
     // also protects against a stale callback during a rapid navigation.
-    if (STATE.matchState !== ms) return;
+    if (STATE.matchState !== ms || ms._unsentStage !== _inputStage(ms)) return;
     if (ms.scoring !== 'sets') checkTotalComplete();
     else if (ms._tiebreak)     resolveTiebreak();
     else                       resolveSet();
   });
 }
 
-// Keep the input and try again while the server cannot be reached.
+// No answer, a restarting server behind a proxy, or a request limit can pass.
+function _isTemporaryError(error) {
+  const status = error?.status;
+  return status === 0 || status === 429 || (status >= 500 && status !== 501);
+}
+
+// Keep the input and try again with a longer pause after each failure.
+const MAX_SUBMIT_RETRIES = 20;
+let _submitRetryTimer = null;
 function _retrySubmissionLater(ms) {
   _setNumpadDisabled(false);
+  if (_submitRetryTimer) clearTimeout(_submitRetryTimer);
+  _submitRetryTimer = null;
+  const attempt = ms._submitRetries || 0;
+  if (attempt >= MAX_SUBMIT_RETRIES) {
+    _setStatus('Could not send your arrows. Delete the last arrow and enter it again.');
+    return;
+  }
+  ms._submitRetries = attempt + 1;
   _setStatus('No connection. Your arrows are saved. Trying again…');
-  setTimeout(() => _submitFilledInput(ms), 3000);
+  _submitRetryTimer = setTimeout(() => {
+    _submitRetryTimer = null;
+    _submitFilledInput(ms);
+  }, Math.min(3000 * 2 ** attempt, 30000));
+}
+
+// The user changed the input of the current stage.
+function _markUnsent(ms) {
+  _syncInputStage(ms);
+  ms._unsentStage = _inputStage(ms);
+  ms._inputRejected = false;
+  ms._submitRetries = 0;
 }
 
 EventBus.on(EVENT_TYPES.APP_MATCH_STARTED, ({ matchState, restored, background }) => {
@@ -76,6 +105,7 @@ EventBus.on(EVENT_TYPES.APP_MATCH_STARTED, ({ matchState, restored, background }
   // rendering. The dashboard can briefly contain stale pre-tiebreak data.
   if (background || restored) {
     if (restored) {
+      _oppIndicatorHide();
       _setNumpadDisabled(true);
       _setStatus('Restoring match…');
     }
@@ -95,7 +125,6 @@ EventBus.on(EVENT_TYPES.APP_MATCH_SWITCHED, ({ matchState }) => {
   _oppIndicatorHide();
   matchState._oppTotalArrows = [];
   matchState._oppSetArrows = [];
-  arrowValues = [...(matchState.arrowValues || [])];
   renderMatchScene();
 });
 
@@ -165,6 +194,16 @@ EventBus.on(EVENT_TYPES.APP_MATCH_COMPLETE, ({ wasDisplayed, myScore, oppScore, 
   _setNumpadDisabled(true);
   _setStatus('');
   document.getElementById('forfeit-btn')?.classList.add('hidden');
+
+  // The card is shared. Remove the rematch state of the previous match, but keep
+  // a proposal for this match that arrived before its result.
+  _resetRematchUI();
+  const proposal = Object.entries(STATE.pendingRematches).find(([, p]) => p.id === matchState.id);
+  if (proposal) {
+    EventBus.emit(EVENT_TYPES.APP_SHOW_REMATCH_REQUEST, {
+      matchId: proposal[0], proposerName: proposal[1].oppName || 'Opponent',
+    });
+  }
 });
 
 // ── EventBus: opponent name ───────────────────────────────────────────────────
@@ -179,6 +218,7 @@ EventBus.on(EVENT_TYPES.APP_OPP_NAME_UPDATE, ({ matchId, name }) => {
 
 let _forfeitConfirming = false;
 let _forfeitTimer      = null;
+let _forfeitMatchId    = null;   // match with an open confirmation or request
 
 EventBus.on(EVENT_TYPES.APP_FORFEIT_REQUESTED, () => {
   const btn = document.getElementById('forfeit-btn');
@@ -186,10 +226,12 @@ EventBus.on(EVENT_TYPES.APP_FORFEIT_REQUESTED, () => {
 
   if (!_forfeitConfirming) {
     _forfeitConfirming      = true;
+    _forfeitMatchId         = STATE.currentMatchId;
     btn.textContent         = 'Confirm forfeit?';
     btn.style.background    = 'rgba(242,96,96,0.25)';
     _forfeitTimer = setTimeout(() => {
       _forfeitConfirming   = false;
+      _forfeitMatchId      = null;
       btn.textContent      = '✕ Forfeit';
       btn.style.background = '';
     }, 4000);
@@ -207,6 +249,7 @@ EventBus.on(EVENT_TYPES.APP_FORFEIT_FAILED, () => {
   const btn = document.getElementById('forfeit-btn');
   if (btn) { btn.textContent = '✕ Forfeit'; btn.disabled = false; }
   _forfeitConfirming = false;
+  _forfeitMatchId = null;
 });
 
 // ── EventBus: rematch overlay ─────────────────────────────────────────────────
@@ -314,15 +357,17 @@ function renderMatchScene() {
   if (forfeitBtn) {
     // A challenge without an opponent has no match to forfeit. Delete it in Mine.
     forfeitBtn.classList.toggle('hidden', ms.complete || (!ms.isBot && ms.id === ms.challengeId));
-    forfeitBtn.textContent = '✕ Forfeit';
-    forfeitBtn.disabled    = false;
-    forfeitBtn.style.background = '';
-    _forfeitConfirming = false;
-    if (_forfeitTimer) { clearTimeout(_forfeitTimer); _forfeitTimer = null; }
+    // A status refresh of the same match must not cancel the confirmation.
+    if (_forfeitMatchId !== ms.id) {
+      forfeitBtn.textContent = '✕ Forfeit';
+      forfeitBtn.disabled    = false;
+      forfeitBtn.style.background = '';
+      _forfeitConfirming = false;
+      _forfeitMatchId    = null;
+      if (_forfeitTimer) { clearTimeout(_forfeitTimer); _forfeitTimer = null; }
+    }
   }
-  _setNumpadDisabled(Boolean(ms._tiebreakSubmitted || ms._pendingTiebreak
-    || ms._pendingSetNumber !== undefined || ms._totalSubmitting || ms._setSubmitting || ms._tiebreakSubmitting
-    || (!ms.isBot && ms.id === ms.challengeId)));
+  _setNumpadDisabled(Boolean(_inputLocked(ms)));
 }
 
 function _resetRematchUI() {
@@ -445,7 +490,7 @@ function refreshSetScore() {
 
 function numInput(val) {
   if (_inputLocked(STATE.matchState)) return;
-  STATE.matchState._inputRejected = false;
+  _markUnsent(STATE.matchState);
   if (STATE.matchState?.scoring === 'sets') numInputSet(val);
   else                                      numInputTotal(val);
   saveMatchState();
@@ -515,6 +560,7 @@ function deleteCell(idx) {
   if (!Number.isInteger(idx) || idx < 0 || idx >= arrowValues.length || arrowValues[idx] === null) return;
 
   _cancelPendingScoreSubmission();
+  _markUnsent(ms);
   arrowValues[idx] = null;
   if (ms.scoring === 'sets') {
     ms.setArrowValues = [...arrowValues];
@@ -542,6 +588,7 @@ function deleteCell(idx) {
 
 function _inputLocked(ms) {
   return !ms || ms.complete || ms._totalSubmitting || ms._setSubmitting || ms._tiebreakSubmitting
+    || (ms._seriesSubmitted && !ms._tiebreakRequired)
     || ms._tiebreakSubmitted || ms._pendingTiebreak || ms._pendingSetNumber !== undefined
     || (!ms.isBot && ms.id === ms.challengeId);
 }
@@ -569,7 +616,11 @@ async function _submitScoreToServer(arrows) {
     const targetMatchId = ms._tiebreakRequired && ms._tiebreakMatchId
       ? ms._tiebreakMatchId
       : ms.id;
-    return await api('POST', `/api/matches/${targetMatchId}/score`, { arrows: clean });
+    return await api('POST', `/api/matches/${targetMatchId}/score`, {
+      arrows: clean,
+      // The server refuses an arrow of a closed shoot-off round.
+      ...(ms._tiebreakRequired ? { tiebreak_round: ms._tiebreakRound ?? 1 } : {}),
+    });
   } catch (e) {
     if (STATE.matchState !== ms) { showToast(e.message || 'Could not submit score', 'error'); return null; }
     if (e?.status === 404) {
@@ -577,11 +628,13 @@ async function _submitScoreToServer(arrows) {
       _setStatus('This match is no longer available.');
       return null;
     }
-    if (e?.status === 0) { ms._totalSubmitting = false; _retrySubmissionLater(ms); return null; }
+    if (_isTemporaryError(e)) { ms._totalSubmitting = false; _retrySubmissionLater(ms); return null; }
     ms._inputRejected = true;
     showToast(e.message || 'Could not submit score — try again', 'error');
     _setNumpadDisabled(false);
     _setStatus('');
+    // The stage can be closed or already submitted on the server.
+    if (e?.status === 409 || e?.status === 400) { ms._totalSubmitting = false; await _fetchAndResolveMatch(ms.id); }
     return null;
   }
 }

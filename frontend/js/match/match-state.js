@@ -28,6 +28,25 @@ function _scheduleTotalRecovery(matchId, attempt = 0) {
   }, 1000);
 }
 
+// ── Status retry ──────────────────────────────────────────────────────────────
+
+const _statusRetryTimers = {};
+function _retryStatusLater(matchId) {
+  if (_statusRetryTimers[matchId]) return;
+  _statusRetryTimers[matchId] = setTimeout(() => {
+    delete _statusRetryTimers[matchId];
+    if (STATE.currentMatchId === matchId && STATE.currentScene === 'challenge') _fetchAndResolveMatch(matchId);
+  }, 5000);
+}
+
+function _showStatusUnavailable(matchId) {
+  if (STATE.currentMatchId !== matchId || STATE.currentScene !== 'challenge') return;
+  renderMatchScene();
+  _setNumpadDisabled(true);
+  _setStatus('Could not load match status. Trying again…');
+  _retryStatusLater(matchId);
+}
+
 // ── Start / complete / forfeit ────────────────────────────────────────────────
 
 function startMatch(challenge, isCreator = false) {
@@ -56,6 +75,7 @@ function startMatch(challenge, isCreator = false) {
     _oppSubmitNotified: false,
     _bgNotified:        false,
   };
+  _syncInputStage(newMs);
 
   STATE.activeMatches[matchId] = newMs;
   if (!background) STATE.completionMatchId = null;
@@ -122,17 +142,10 @@ function switchToMatch(matchId) {
     return;
   }
 
-  // Persist arrow values for the match we're leaving
-  const cur = STATE.activeMatches[STATE.currentMatchId];
-  if (cur && !cur.complete) {
-    cur.arrowValues    = [...arrowValues];
-    cur.setArrowValues = cur.scoring === 'sets' ? [...arrowValues] : cur.setArrowValues;
-    saveMatchState();
-  }
-
+  // Each input is stored in its match at once. Do not copy the shared input
+  // buffer here: it can still hold arrows of a match that completed in the background.
   STATE.currentMatchId = matchId;
   STATE.completionMatchId = null;
-  arrowValues          = [...(ms.arrowValues || [])];
 
   showScene('challenge');
   EventBus.emit(EVENT_TYPES.APP_MATCH_SWITCHED, { matchId, matchState: ms });
@@ -400,14 +413,7 @@ async function _fetchAndResolveMatch(matchId, scheduleRecovery = true) {
     ms._statusRequestSeq = seq;
     const status = await api('GET', `/api/matches/${ms.id}/status`);
     if (STATE.activeMatches[matchId] !== ms || ms._statusRequestSeq !== seq) return;
-    if (!status) {
-      if (STATE.currentMatchId === matchId && STATE.currentScene === 'challenge') {
-        renderMatchScene();
-        _setNumpadDisabled(true);
-        _setStatus('Could not load match status. Reconnect to continue.');
-      }
-      return;
-    }
+    if (!status) { _showStatusUnavailable(matchId); return; }
     const isTiebreak = status.scoring === 'tiebreak';
     const isSets = status.scoring === 'sets' || ms.scoring === 'sets';
     const setTiebreak = isSets && status.set_tiebreak === true;
@@ -418,12 +424,14 @@ async function _fetchAndResolveMatch(matchId, scheduleRecovery = true) {
     ms._tiebreakRequired = isTiebreak;
     ms._tiebreak = setTiebreak;
     ms._tiebreakMatchId = status.tiebreak_match_id || null;
+    if (status.tiebreak_round != null) ms._tiebreakRound = status.tiebreak_round;
     ms.firstToAct = status.first_to_act ?? ms.firstToAct;
     if (stageChanged) { ms._totalSubmitting = false; ms._setSubmitting = false; ms._tiebreakSubmitting = false; }
     if (isSets) {
       ms.setMyScore = status.my_set_points ?? ms.setMyScore ?? 0;
       ms.setOppScore = status.opp_set_points ?? ms.setOppScore ?? 0;
       ms.currentSet = status.current_set ?? ms.currentSet ?? 1;
+      _syncInputStage(ms);
       if (stageChanged || (setTiebreak && previousPending && !status.my_submitted)) ms.setArrowValues = [];
       if (setTiebreak && status.tiebreak_my_arrow != null) ms.setArrowValues = [status.tiebreak_my_arrow];
       ms._pendingTiebreak = setTiebreak && status.my_submitted;
@@ -431,13 +439,16 @@ async function _fetchAndResolveMatch(matchId, scheduleRecovery = true) {
       else delete ms._pendingSetNumber;
       ms._oppSetArrows = status.opp_current_set_arrows || [];
     } else {
+      _syncInputStage(ms);
       ms._totalMyScore = status.my_score ?? ms._totalMyScore;
+      ms._seriesSubmitted = isTiebreak || Boolean(status.my_submitted);
       ms._tiebreakSubmitted = isTiebreak && status.my_submitted;
       if (isTiebreak) {
         if (stageChanged || (previousPending && !status.my_submitted)) ms._tiebreakInput = [];
         if (status.tiebreak_my_arrow != null) ms._tiebreakInput = [status.tiebreak_my_arrow];
       }
     }
+    if (status.my_submitted) delete ms._unsentStage;
     saveMatchState();
     if (status.status === 'complete' && status.result) {
       const myFinal = isSets ? status.my_set_points ?? 0 : status.my_score ?? ms._totalMyScore ?? 0;
@@ -471,7 +482,7 @@ async function _fetchAndResolveMatch(matchId, scheduleRecovery = true) {
       const displayed = STATE.currentMatchId === matchId && STATE.currentScene === 'challenge';
       _removeActiveMatch(matchId);
       if (displayed) { showToast('Match is no longer available', 'info'); showScene('my-challenges'); }
-    }
+    } else _showStatusUnavailable(matchId);
   }
 }
 
@@ -527,6 +538,11 @@ async function restoreActiveMatchesFromServer() {
       setMyScore:     local.setMyScore     || 0,
       setOppScore:    local.setOppScore    || 0,
       currentSet:     local.currentSet     || 1,
+      _tiebreakInput: local._tiebreakInput || [],
+      _tiebreakRound: local._tiebreakRound,
+      _seriesSubmitted: local._seriesSubmitted || false,
+      _inputStage:    local._inputStage,
+      _unsentStage:   local._unsentStage,
       _oppSubmitNotified: false, _bgNotified: false,
     };
   }
@@ -534,6 +550,8 @@ async function restoreActiveMatchesFromServer() {
   // Keep offline bot matches
   for (const [id, ms] of Object.entries(savedLocal)) {
     if (!ms.complete && !STATE.activeMatches[id] && ((!serverAvailable && !ms.isBot) || (ms.isBot && _hasBotRecoveryProgress(ms)))) {
+      // A request that was open during the reload has no response handler now.
+      ms._totalSubmitting = ms._setSubmitting = ms._tiebreakSubmitting = false;
       STATE.activeMatches[id] = ms;
     }
   }
@@ -691,8 +709,11 @@ EventBus.on(EVENT_TYPES.WS_MATCH_READY, (payload) => {
 EventBus.on(EVENT_TYPES.WS_REMATCH_DECLINED, ({ matchId, declined_by }) => {
   const prev = STATE.pendingRematches[matchId] || STATE.lastCompletedMatch || {};
   delete STATE.pendingRematches[matchId];
-  EventBus.emit(EVENT_TYPES.APP_REMATCH_PENDING_CANCEL, {});
-  EventBus.emit(EVENT_TYPES.APP_REMATCH_ACTIONS_SHOW, {});
+  // Do not change the result card of another match.
+  if (!prev.id || !STATE.completionMatchId || prev.id === STATE.completionMatchId) {
+    EventBus.emit(EVENT_TYPES.APP_REMATCH_PENDING_CANCEL, {});
+    EventBus.emit(EVENT_TYPES.APP_REMATCH_ACTIONS_SHOW, {});
+  }
   showToast(`${declined_by || prev.oppName || 'Opponent'} declined the rematch`, 'info');
   if (STATE.currentScene === 'my-challenges') refreshMyChallenges();
 });

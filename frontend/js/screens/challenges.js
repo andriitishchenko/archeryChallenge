@@ -311,7 +311,21 @@ function setupInviteMessageCounter() {
   });
 }
 
+let _creatingChallenge = false;
 async function createChallenge() {
+  // A second tap must not create a second challenge.
+  if (_creatingChallenge) return;
+  const btn = document.getElementById('create-challenge-btn');
+  _creatingChallenge = true;
+  if (btn) btn.disabled = true;
+  try { await _createChallenge(); }
+  finally {
+    _creatingChallenge = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function _createChallenge() {
   if (!STATE.profile) { showToast('Complete your profile first', 'error'); showScene('settings'); return; }
   const distChip = document.querySelector('#dist-chips .chip.active');
   if (!distChip) { showToast('Select a distance', 'error'); return; }

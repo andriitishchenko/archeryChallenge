@@ -3,6 +3,7 @@ import { randomUUID, randomInt } from "node:crypto";
 import { tokenUser, acceptsToken } from "./security.js";
 import { validArrow, sanitizeFilters } from "./validation.js";
 import { Domain } from "./domain.js";
+const PING_INTERVAL_MS = 30000;
 const TRANSIENT_TYPES = new Set(["opp_arrow", "opponent_disconnected"]);
 export class Realtime {
   constructor(server, db, c) {
@@ -13,6 +14,13 @@ export class Realtime {
     this.queue = new Map();
     this.timers = new Map();
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
+    // A phone can lose its network without a close frame. A socket that does not
+    // answer one ping is closed, and later events go to the offline queue.
+    this.heartbeat = setInterval(
+      () => this.checkSockets(),
+      c.WS_PING_INTERVAL_MS ?? PING_INTERVAL_MS,
+    );
+    this.heartbeat.unref();
     server.on("upgrade", (req, socket, head) => {
       let url;
       try {
@@ -29,6 +37,16 @@ export class Realtime {
         this.connect(ws, url.searchParams.get("token")),
       );
     });
+  }
+  checkSockets() {
+    for (const ws of this.wss.clients) {
+      if (ws.unanswered) {
+        ws.terminate();
+        continue;
+      }
+      ws.unanswered = true;
+      ws.ping();
+    }
   }
   log(action, uid, type = "") {
     console.info(`WS ${action} user=${uid} type=${type}`);
@@ -76,6 +94,9 @@ export class Realtime {
   async connect(ws, token) {
     ws.pause();
     ws.on("error", () => {});
+    ws.on("pong", () => {
+      ws.unanswered = false;
+    });
     const uid = tokenUser(token, this.c);
     const exists =
       uid &&
@@ -207,7 +228,8 @@ export class Realtime {
         return;
       }
       this.leave(uid);
-      this.queue.set(uid, { ws, profile, filters, full });
+      const mine = { ws, profile, filters, full };
+      this.queue.set(uid, mine);
       this.send(
         ws,
         { type: "mm_status", message: "Searching for opponent…" },
@@ -217,19 +239,24 @@ export class Realtime {
         if (
           otherId === uid ||
           // A user at the match limit gets the local bot and cannot cancel another search.
-          full ||
+          mine.full ||
           other.full ||
+          other.pairing ||
           !compatible(filters, other.profile) ||
           !compatible(other.filters, profile)
         )
           continue;
-        this.leave(uid);
-        this.leave(otherId);
+        mine.pairing = other.pairing = true;
         try {
-          const events = [];
           const match = await this.db.transaction(async (tx) => {
-            const d = new Domain(tx, events);
-            await d.capacity([otherId, uid]);
+            const d = new Domain(tx);
+            // The limit can be reached during the search. Do not stop the other search.
+            mine.full = await d.atCapacity(uid);
+            other.full = await d.atCapacity(otherId);
+            if (mine.full || other.full) return null;
+            // One of them cancelled or disconnected before this transaction.
+            if (this.queue.get(uid) !== mine || this.queue.get(otherId) !== other)
+              return null;
             const settings =
               profile.bow_type === other.profile.bow_type
                 ? quickSettings(profile.bow_type)
@@ -244,6 +271,15 @@ export class Realtime {
             });
             return d.newMatch(ch, [otherId, uid]);
           });
+          if (!match) {
+            mine.pairing = other.pairing = false;
+            // The wait ended while this pair was checked.
+            if (other.expired) this.matchBot(otherId, other);
+            if (this.queue.get(uid) !== mine) return;
+            continue;
+          }
+          this.leave(uid);
+          this.leave(otherId);
           const payload = {
             type: "mm_matched",
             match_id: match.id,
@@ -253,9 +289,12 @@ export class Realtime {
             distance: match.challenge.distance,
             is_bot: false,
           };
-          this.send(ws, { ...payload, opponent: other.profile }, uid);
-          this.send(other.ws, { ...payload, opponent: profile }, otherId);
+          // The match is stored. Queue the event if a socket closed during pairing.
+          this.notify(uid, { ...payload, opponent: other.profile });
+          this.notify(otherId, { ...payload, opponent: profile });
         } catch (error) {
+          this.leave(uid);
+          this.leave(otherId);
           for (const [id, socket] of [
             [uid, ws],
             [otherId, other.ws],
@@ -274,60 +313,67 @@ export class Realtime {
         return;
       }
       const timer = setTimeout(() => {
-        if (this.timers.get(uid) !== timer || !this.queue.has(uid)) return;
-        this.leave(uid);
-        const names = [
-          "SilentNock",
-          "ForestGhost",
-          "IronBrace",
-          "StormRelease",
-          "QuietArrow",
-          "TitanDraw",
-          "GoldenQuill",
-          "SteelWrist",
-          "SwiftFlight",
-          "OakStave",
-          "MistBow",
-          "StormArrow_7",
-          "ClearEye_X",
-          "AutoNock_3",
-          "QuantumFlight",
-          "TargetBot_Alpha",
-        ];
-        this.send(
-          ws,
-          {
-            type: "mm_matched",
-            match_id: randomUUID(),
-            is_bot: true,
-            opponent: {
-              user_id: `bot-${randomUUID()}`,
-              name: names[randomInt(names.length)],
-              gender: randomInt(2) ? "Male" : "Female",
-              age: "21–49",
-              bow_type: profile.bow_type,
-              skill_level: profile.skill_level,
-              country: [
-                "USA",
-                "Germany",
-                "Japan",
-                "UK",
-                "Australia",
-                "Netherlands",
-                "France",
-                "South Korea",
-                "Canada",
-                "Italy",
-                "Spain",
-              ][randomInt(11)],
-            },
-          },
-          uid,
-        );
+        if (this.timers.get(uid) !== timer || this.queue.get(uid) !== mine)
+          return;
+        if (mine.pairing) mine.expired = true;
+        else this.matchBot(uid, mine);
       }, this.c.BOT_WAIT_SECONDS * 1000);
       timer.unref();
       this.timers.set(uid, timer);
     }
+  }
+  matchBot(uid, entry) {
+    if (this.queue.get(uid) !== entry) return;
+    const { ws, profile } = entry;
+    this.leave(uid);
+    const names = [
+      "SilentNock",
+      "ForestGhost",
+      "IronBrace",
+      "StormRelease",
+      "QuietArrow",
+      "TitanDraw",
+      "GoldenQuill",
+      "SteelWrist",
+      "SwiftFlight",
+      "OakStave",
+      "MistBow",
+      "StormArrow_7",
+      "ClearEye_X",
+      "AutoNock_3",
+      "QuantumFlight",
+      "TargetBot_Alpha",
+    ];
+    this.send(
+      ws,
+      {
+        type: "mm_matched",
+        match_id: randomUUID(),
+        is_bot: true,
+        opponent: {
+          user_id: `bot-${randomUUID()}`,
+          name: names[randomInt(names.length)],
+          gender: randomInt(2) ? "Male" : "Female",
+          age: "21–49",
+          bow_type: profile.bow_type,
+          skill_level: profile.skill_level,
+          country: [
+            "USA",
+            "Germany",
+            "Japan",
+            "UK",
+            "Australia",
+            "Netherlands",
+            "France",
+            "South Korea",
+            "Canada",
+            "Italy",
+            "Spain",
+          ][randomInt(11)],
+        },
+      },
+      uid,
+    );
   }
   leave(uid) {
     this.queue.delete(uid);
@@ -335,6 +381,7 @@ export class Realtime {
     this.timers.delete(uid);
   }
   async close() {
+    clearInterval(this.heartbeat);
     for (const uid of this.timers.keys()) this.leave(uid);
     for (const ws of this.wss.clients) ws.terminate();
     await new Promise((resolve) => this.wss.close(resolve));

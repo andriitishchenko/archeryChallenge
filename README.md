@@ -49,7 +49,7 @@ npm start
 
 `npm start` also checks and applies migrations before it opens the listener. The default SQLite path is `backend/arrowmatch.db`. Relative SQLite paths resolve from `backend/`, independent of the shell directory. The Node.js SQLite module is built in; Node.js 24.3 can show its experimental-feature warning.
 
-For server deployment, run `./start_server.sh`. It uses the repository location by default. `APP_DIR` can select another backend directory. Server packages use shared storage at `${NODE_MODULES_ROOT:-$HOME/node_modules}`; `backend/node_modules` is a symbolic link. Existing shared package versions are kept. Direct version conflicts stop installation. Before the first server start, `backend/node_modules` must be absent or a symbolic link. Local development and container installation remain separate. `IP` and `PORT` select the listener address and port. Defaults are `0.0.0.0` and `8000`. Use one server process.
+For server deployment, run `./start_server.sh`. It uses the repository location by default. `APP_DIR` can select another backend directory. Server packages use shared storage at `${NODE_MODULES_ROOT:-$HOME/node_modules}`; `backend/node_modules` is a symbolic link. Existing shared package versions are kept. Direct version conflicts stop installation. Before the first server start, `backend/node_modules` must be absent or a symbolic link. Local development and container installation remain separate. `IP` and `PORT` select the listener address and port. Defaults are `0.0.0.0` and `8000`. The script sets `NODE_ENV=production` when `NODE_ENV` is absent. `APP_ENV` has priority. Use one server process.
 
 Production server access and release preparation are in [deployment](DOCS/deployment.md).
 
@@ -82,7 +82,7 @@ Set values in `backend/.env` or the process environment. The process environment
 | `PASSWORD_RESET_ENABLED` | `true` | Set to `false` to disable password recovery and start production without SMTP |
 | `SMTP_HOST` / `SMTP_PORT` | Unset / `587` | Reset-email server |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | Unset | Optional paired credentials |
-| `SMTP_USE_TLS` | `true` | Require STARTTLS |
+| `SMTP_USE_TLS` | `true` | Require STARTTLS. Port `465` always uses implicit TLS. |
 | `EMAIL_FROM` | `noreply@arrowmatch.local` | Sender; production requires a real domain |
 | `AUTH_RATE_LIMIT` / `AUTH_RATE_WINDOW` | `5` / `900` | Attempts per client IP and window in seconds |
 | `GUEST_RATE_LIMIT` | `20` | Guest creations per window |
@@ -95,7 +95,7 @@ Set values in `backend/.env` or the process environment. The process environment
 
 Production requires PostgreSQL with one secure `sslmode` value: `require`, `verify-ca`, or `verify-full`. It also requires a strong secret, `DEBUG=false`, and an HTTPS application URL. With password recovery enabled, SMTP with TLS and a real sender address are required. Without SMTP, set `PASSWORD_RESET_ENABLED=false`. Both password recovery routes then return HTTP 503 without changing reset tokens. Cross-origin deployments require explicit HTTPS origins. A same-origin deployment can leave CORS empty. Invalid production settings stop startup.
 
-The migration creates schema version 6 or verifies and upgrades a matching version-5 database. It preserves existing row values, enum values, and password hashes. Existing tokens remain valid until password recovery changes the credential version. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See [database constraints](DOCS/decisions/architecture.md).
+The migration creates schema version 7 or verifies and upgrades a matching version-5 or version-6 database. It preserves existing row values, enum values, and password hashes. Existing tokens remain valid until password recovery changes the credential version. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See [database constraints](DOCS/decisions/architecture.md).
 
 ## HTTP API
 

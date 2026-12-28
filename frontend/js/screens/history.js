@@ -11,6 +11,7 @@ function saveToHistory(ms) {
     oppName:  ms.oppName || 'Opponent',
     dist:     ms.dist,
     scoring:  ms.scoring,
+    isBot:    ms.isBot === true,
     myScore:  ms.myFinalScore  || 0,
     oppScore: ms.oppFinalScore || 0,
     result:   ms.result || ((ms.myFinalScore || 0) > (ms.oppFinalScore || 0) ? 'win'
@@ -36,7 +37,9 @@ async function refreshHistory() {
     ]);
     if (seq !== _historyRefreshSeq || identity !== STATE.userId) return;
     if (histData) {
-      STATE.history = histData.map(h => ({
+      // Bot matches exist only on this device.
+      const botMatches = STATE.history.filter(h => h.isBot);
+      const serverMatches = histData.map(h => ({
         id:              h.match_id,
         myName:          STATE.profile?.name || 'You',
         oppName:         h.opponent_name,
@@ -49,6 +52,8 @@ async function refreshHistory() {
         result:          h.result,
         date:            h.date,
       }));
+      STATE.history = [...serverMatches, ...botMatches]
+        .sort((a, b) => parseServerDate(b.date) - parseServerDate(a.date)).slice(0, 100);
       localStorage.setItem('arrowmatch_history', JSON.stringify(STATE.history));
     }
     if (achData) serverAchievements = achData;

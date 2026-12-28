@@ -28,6 +28,9 @@ const WS = (() => {
   let _reconnectDelay = 1000;       // ms, doubles on each failed attempt
   const MAX_DELAY     = 30_000;
   let _intentional    = false;
+  let _replaced       = false;      // another tab or device owns the session
+  let _pongTimer      = null;
+  const PONG_TIMEOUT  = 10_000;
 
   // ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -45,12 +48,43 @@ const WS = (() => {
 
   function _startPing() {
     _pingTimer = setInterval(() => {
-      send({ type: 'ping' }, 'keepalive');
+      _probe();
     }, 25_000);
   }
 
+  // After sleep or a network change, a dead socket can still report "open".
+  function _probe() {
+    if (_ws?.readyState !== WebSocket.OPEN || _pongTimer) return;
+    send({ type: 'ping' }, 'keepalive');
+    _pongTimer = setTimeout(() => {
+      _pongTimer = null;
+      console.warn('[WS] no answer to ping, reconnecting');
+      reconnect();
+    }, PONG_TIMEOUT);
+  }
+
+  function _clearPongTimer() {
+    if (_pongTimer) { clearTimeout(_pongTimer); _pongTimer = null; }
+  }
+
+  // The page is visible or online again: check the socket at once.
+  function _wake() {
+    if (_intentional || !STATE.accessToken) return;
+    if (_ws?.readyState === WebSocket.OPEN) { _probe(); return; }
+    if (!_ws) {
+      if (_reconnectTimer) { clearTimeout(_reconnectTimer); _reconnectTimer = null; }
+      _reconnectDelay = 1000;
+      _open();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') _wake();
+  });
+  window.addEventListener('online', _wake);
+
   function _stopPing() {
     if (_pingTimer) { clearInterval(_pingTimer); _pingTimer = null; }
+    _clearPongTimer();
   }
 
   function _scheduleReconnect() {
@@ -89,7 +123,7 @@ const WS = (() => {
         EventBus.emit(EVENT_TYPES.WS_SET_TIEBREAK_STARTED, {
           matchId: msg.match_id, set_number: msg.set_number,
           scores: msg.scores, next_first: msg.next_first,
-          round_tied: msg.round_tied,
+          round_tied: msg.round_tied, tiebreak_round: msg.tiebreak_round,
         });
         break;
 
@@ -130,7 +164,7 @@ const WS = (() => {
       case 'tiebreak_started':
         EventBus.emit(EVENT_TYPES.WS_TIEBREAK_STARTED, {
           parentMatchId: msg.parent_match_id, matchId: msg.match_id,
-          challengeId: msg.challenge_id, arrow_count: msg.arrow_count,
+          challengeId: msg.challenge_id, arrow_count: msg.arrow_count, tiebreak_round: msg.tiebreak_round,
           scoring: msg.scoring, distance: msg.distance, opponent_name: msg.opponent_name });
         break;
 
@@ -203,7 +237,7 @@ const WS = (() => {
         break;
 
       case 'pong':
-        break; // keepalive — ignore
+        break; // any message already proves that the socket is alive
 
       default:
         console.debug('[WS] unhandled:', msg.type);
@@ -231,6 +265,7 @@ const WS = (() => {
 
       _ws.onmessage = (e) => {
         if (_ws !== socket) return;
+        _clearPongTimer();
         let msg;
         try { msg = JSON.parse(e.data); } catch { return; }
         if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
@@ -249,7 +284,7 @@ const WS = (() => {
         _stopPing();
         _ws = null;
         EventBus.emit(EVENT_TYPES.WS_DISCONNECTED, { channel: 'user', code: ev.code });
-        if (ev.code === 4000) { _intentional = true; return; }
+        if (ev.code === 4000) { _intentional = true; _replaced = true; return; }
         if (ev.code === 4001 && !_intentional) {
           const identity = STATE.userId;
           const refreshed = await _tryRefresh();
@@ -268,6 +303,7 @@ const WS = (() => {
   // ── Public API ─────────────────────────────────────────────────────────────
 
   function connect() {
+    _replaced       = false;
     _intentional    = false;
     _reconnectDelay = 1000;
     _open();
@@ -281,6 +317,8 @@ const WS = (() => {
   }
 
   function reconnect() {
+    // A token refresh in a replaced tab must not take the session back.
+    if (_replaced) return;
     disconnect();
     _intentional    = false;
     _reconnectDelay = 1000;

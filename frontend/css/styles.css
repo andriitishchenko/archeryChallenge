@@ -91,7 +91,7 @@ button { cursor: pointer; border: none; background: none; }
 .scene.active { opacity: 1; pointer-events: all; }
 #topnav.hidden ~ .scene,
 .scene:first-child { top: 0; }
-#bottomnav.hidden ~ .scene,
+#bottomnav.hidden ~ .scene { bottom: 0; }
 
 /* Scene scroll container */
 .scene-scroll {

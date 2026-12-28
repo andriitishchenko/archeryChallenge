@@ -77,8 +77,9 @@ export class Domain {
   }
   async atCapacity(uid, exclude = "") {
     const row = await this.db.get(
-      "SELECT COUNT(DISTINCT m.id) AS count FROM matches m JOIN match_participants p ON p.match_id=m.id WHERE p.user_id=? AND m.status!='complete' AND m.parent_match_id IS NULL AND m.id!=?",
-      [uid, exclude],
+      // A proposed rematch uses only a slot of its proposer until it is accepted.
+      "SELECT COUNT(DISTINCT m.id) AS count FROM matches m JOIN match_participants p ON p.match_id=m.id WHERE p.user_id=? AND (m.status='active' OR (m.status='waiting' AND p.is_creator=?)) AND m.parent_match_id IS NULL AND m.id!=?",
+      [uid, true, exclude],
     );
     return Number(row.count) >= 10;
   }
@@ -184,11 +185,21 @@ export class Domain {
           challenge_id: child.challenge_id,
           challenge_kind: "tiebreak",
           arrow_count: 1,
+          tiebreak_round: child.tiebreak_round,
           scoring: "total",
           distance: child.challenge?.distance || "30m",
           opponent_name: opp ? await this.name(opp.user_id) : "Opponent",
         });
       }
+  }
+  // Close a tied shoot-off round. A late retry of its arrow must not enter the next round.
+  async nextRound(m) {
+    m.tiebreak_round++;
+    await this.db.update("matches", m.id, { tiebreak_round: m.tiebreak_round });
+  }
+  checkRound(m, round) {
+    if (round != null && round !== m.tiebreak_round)
+      fail(409, "This shoot-off round is already closed");
   }
   async finish(m, winnerId) {
     if (
@@ -254,8 +265,26 @@ export class Domain {
   async submitScore(id, uid, body) {
     let m = await this.match(id, uid);
     const child = await this.child(m);
-    if (child && child.status !== "complete")
+    if (child && child.status !== "complete") {
+      const base = await this.arrows(this.pair(m, uid)[0], null);
       m = await this.match(child.id, uid);
+      // The response to the tied base series was lost. Return its stored outcome.
+      if (body.arrows.length > 1 && body.arrows.length === base.length) {
+        const sent = new Map(body.arrows.map((a) => [a.arrow_index, a.value]));
+        if (base.some((a) => sent.get(a.arrow_index) !== a.value))
+          fail(409, "Submitted score cannot be changed");
+        const [mine, theirs] = this.pair(m, uid);
+        return {
+          status: "submitted",
+          match_complete: false,
+          tiebreak_required: true,
+          tiebreak_waiting: Boolean(mine.submitted_at),
+          both_submitted: Boolean(mine.submitted_at && theirs?.submitted_at),
+          tiebreak_match_id: m.id,
+          tiebreak_round: m.tiebreak_round,
+        };
+      }
+    }
     const [me, opp] = this.pair(m, uid),
       c = m.challenge;
     if (m.status === "complete")
@@ -268,6 +297,7 @@ export class Domain {
     if (c?.discipline !== "target" && c)
       fail(501, `Discipline '${c.discipline}' not yet implemented`);
     if (c && c.scoring !== "total") fail(400, "This match uses set scoring");
+    if (c?.challenge_kind === "tiebreak") this.checkRound(m, body.tiebreak_round);
     const expected = c?.arrow_count || body.arrows.length;
     if (body.arrows.length !== expected)
       fail(400, `Expected ${expected} arrows, got ${body.arrows.length}`);
@@ -326,6 +356,7 @@ export class Domain {
           tiebreak_waiting: true,
           both_submitted: false,
           tiebreak_match_id: m.id,
+          tiebreak_round: m.tiebreak_round,
         };
       if (me.final_score === opp.final_score) {
         for (const p of m.participants) {
@@ -337,6 +368,7 @@ export class Domain {
             p.id,
           ]);
         }
+        await this.nextRound(m);
         await this.notifyTiebreak(await this.match(m.parent_match_id), m);
         return {
           status: "submitted",
@@ -346,6 +378,7 @@ export class Domain {
           both_submitted: true,
           tiebreak_round_tied: true,
           tiebreak_match_id: m.id,
+          tiebreak_round: m.tiebreak_round,
         };
       }
       await this.finish(
@@ -368,6 +401,7 @@ export class Domain {
         match_complete: false,
         tiebreak_required: true,
         tiebreak_match_id: tb.id,
+        tiebreak_round: tb.tiebreak_round,
       };
     }
     if (both)
@@ -400,6 +434,7 @@ export class Domain {
       tiebreak_required: false,
       next_first_to_act: m.first_to_act,
       judge_status: "",
+      tiebreak_round: null,
     };
     if (m.status === "complete")
       return {
@@ -432,6 +467,7 @@ export class Domain {
           ? "Sudden-death arrows must use set_number=0"
           : `Expected current set ${sn}`,
       );
+    if (tb && !old) this.checkRound(m, body.tiebreak_round);
     const count = tb && !old ? 1 : 3;
     if (body.arrows.length !== count)
       fail(422, `Expected ${count} arrows, got ${body.arrows.length}`);
@@ -479,6 +515,7 @@ export class Domain {
       return {
         ...result,
         tiebreak_required: tb,
+        tiebreak_round: tb ? m.tiebreak_round : null,
         judge_status: `${tb ? "Tiebreak" : `Set ${sn}`}: your arrows recorded — waiting for ${oppName}…`,
       };
     }
@@ -496,12 +533,14 @@ export class Domain {
     if (tb && !old) {
       nextPoints =
         myTotal === oppTotal ? [5, 5] : winner === "me" ? [6, 5] : [5, 6];
-      if (winner === "draw")
+      if (winner === "draw") {
+        await this.nextRound(m);
         for (const p of m.participants)
           await this.db.run(
             "DELETE FROM arrow_scores WHERE participant_id=? AND set_number=0",
             [p.id],
           );
+      }
     } else {
       const updated = this.setPoints(await this.setMaps(m));
       nextPoints =
@@ -532,6 +571,7 @@ export class Domain {
           winner_id:
             winner === "me" ? uid : winner === "opponent" ? opp.user_id : null,
           next_first: nextFirst,
+          ...(sudden ? { tiebreak_round: m.tiebreak_round } : {}),
           ...(tb && winner === "draw" ? { round_tied: true } : {}),
         });
     }
@@ -554,6 +594,7 @@ export class Domain {
           : "opponent"
         : null,
       tiebreak_required: sudden,
+      tiebreak_round: sudden ? m.tiebreak_round : null,
       next_first_to_act: complete ? null : nextFirst,
       judge_status: complete
         ? "Match complete."
@@ -579,6 +620,7 @@ export class Domain {
       maps[1][0] != null
     ) {
       if (maps[0][0] === maps[1][0]) {
+        await this.nextRound(m);
         for (const p of m.participants)
           await this.db.run(
             "DELETE FROM arrow_scores WHERE participant_id=? AND set_number=0",
@@ -589,6 +631,7 @@ export class Domain {
           match_id: m.id,
           set_number: 0,
           round_tied: true,
+          tiebreak_round: m.tiebreak_round,
           next_first: m.first_to_act,
         });
       } else {
@@ -649,6 +692,7 @@ export class Domain {
           p.id,
         ]);
       }
+      await this.nextRound(m);
       await this.db.update("matches", m.id, { last_activity_at: now() });
       if (m.parent_match_id)
         await this.notifyTiebreak(await this.match(m.parent_match_id), m);
@@ -779,6 +823,11 @@ export class Domain {
           : null,
       tiebreak_match_id: tbRequired ? child.id : null,
       set_tiebreak: setTb,
+      tiebreak_round: tbRequired
+        ? child.tiebreak_round
+        : setTb && m.status !== "complete"
+          ? m.tiebreak_round
+          : null,
     };
   }
   async active(uid) {

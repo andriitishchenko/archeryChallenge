@@ -148,11 +148,27 @@ test("join guards, concurrent join, deletion guards, and completed challenge rem
     user: u,
     status: 204,
   });
+  // A played challenge is hidden, but its settings stay for ratings and rematches.
   assert.equal(
     (await f.request(`/api/matches/${m.match_id}`, { user: u })).challenge_id,
-    null,
+    ch.id,
   );
-  await f.request(`/api/challenges/${ch.id}`, { status: 404 });
+  assert.equal(
+    (await f.request(`/api/challenges/${ch.id}`)).is_active,
+    false,
+  );
+  assert.deepEqual(await f.request("/api/challenges/mine", { user: u }), []);
+  const open = await f.request("/api/challenges", {
+    method: "POST",
+    user: u,
+    body: challenge,
+  });
+  await f.request(`/api/challenges/${open.id}`, {
+    method: "DELETE",
+    user: u,
+    status: 204,
+  });
+  await f.request(`/api/challenges/${open.id}`, { status: 404 });
 });
 
 test("scheduled challenge validates timezone, starts at join, rejects expired and unsupported discipline", async (t) => {
@@ -181,7 +197,10 @@ test("scheduled challenge validates timezone, starts at join, rejects expired an
   const expired = await f.request("/api/challenges", {
     method: "POST",
     user: u,
-    body: { ...challenge, deadline: "2000-01-01T00:00:00Z" },
+    body: { ...challenge, deadline: "2099-01-01T00:00:00Z" },
+  });
+  await f.db.update("challenges", expired.id, {
+    deadline: "2000-01-01 00:00:00",
   });
   await f.request(`/api/challenges/${expired.id}/join`, {
     method: "POST",
@@ -270,9 +289,10 @@ test("ten open parent matches include waiting rematches and exclude child matche
     method: "POST",
     user: u,
   });
-  // Capacity remains exactly ten after each completed match is replaced by a waiting rematch.
+  // Each waiting rematch keeps the slot of its proposer, but not of the invited player.
   await assert.rejects(
-    f.db.transaction((tx) => new Domain(tx).capacity([v.user_id])),
+    f.db.transaction((tx) => new Domain(tx).capacity([u.user_id])),
     (e) => e.status === 409,
   );
+  await f.db.transaction((tx) => new Domain(tx).capacity([v.user_id]));
 });

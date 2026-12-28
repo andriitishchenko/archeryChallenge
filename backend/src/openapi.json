@@ -2708,6 +2708,18 @@
             "type": "boolean",
             "title": "Set Tiebreak",
             "default": false
+          },
+          "tiebreak_round": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiebreak Round"
           }
         },
         "type": "object",
@@ -3121,6 +3133,18 @@
             },
             "type": "array",
             "title": "Arrows"
+          },
+          "tiebreak_round": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiebreak Round"
           }
         },
         "type": "object",
@@ -3225,6 +3249,18 @@
           "judge_status": {
             "type": "string",
             "title": "Judge Status"
+          },
+          "tiebreak_round": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiebreak Round"
           }
         },
         "type": "object",
@@ -3257,6 +3293,18 @@
             },
             "type": "array",
             "title": "Arrows"
+          },
+          "tiebreak_round": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiebreak Round"
           }
         },
         "type": "object",

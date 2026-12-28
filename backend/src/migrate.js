@@ -4,7 +4,21 @@ import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
 
-export async function verifySchema(db, expected = schema, versionNumber = 6) {
+// Version 6 is the current schema without the shoot-off round number.
+const schemaV6 = {
+  ...schema,
+  tables: {
+    ...schema.tables,
+    matches: {
+      ...schema.tables.matches,
+      columns: schema.tables.matches.columns.filter(
+        (c) => c.name !== "tiebreak_round",
+      ),
+    },
+  },
+};
+
+export async function verifySchema(db, expected = schema, versionNumber = 7) {
   const version = await db.get("SELECT version FROM schema_version WHERE id=1");
   if (version?.version !== versionNumber)
     throw new Error(`Unsupported schema_version; expected ${versionNumber}`);
@@ -193,7 +207,7 @@ export async function migrate(db) {
     const applicationTables = tables.filter((t) => t in schema.tables);
     if (!applicationTables.length) {
       for (const sql of schema[db.dialect]) await tx.run(sql);
-      await tx.run("INSERT INTO schema_version (id,version) VALUES (1,6)");
+      await tx.run("INSERT INTO schema_version (id,version) VALUES (1,7)");
     } else if (!tables.includes("schema_version"))
       throw new Error("Unknown database schema; migration refused");
     if (tables.includes("alembic_version")) {
@@ -227,19 +241,26 @@ export async function migrate(db) {
       );
       await tx.run("UPDATE schema_version SET version=6 WHERE id=1");
     }
+    if (marker?.version === 5 || marker?.version === 6) {
+      await verifySchema(tx, schemaV6, 6);
+      await tx.run(
+        "ALTER TABLE matches ADD COLUMN tiebreak_round INTEGER NOT NULL DEFAULT 1",
+      );
+      await tx.run("UPDATE schema_version SET version=7 WHERE id=1");
+    }
     await verifySchema(tx);
     await tx.run(
       "CREATE TABLE IF NOT EXISTS node_migrations (version INTEGER PRIMARY KEY)",
     );
     const versions = await tx.all("SELECT version FROM node_migrations");
-    if (versions.some((r) => ![1, 2].includes(r.version)))
+    if (versions.some((r) => ![1, 2, 3].includes(r.version)))
       throw new Error("Unsupported Node.js migration version");
-    for (const version of [1, 2])
+    for (const version of [1, 2, 3])
       if (!versions.some((r) => r.version === version))
         await tx.run("INSERT INTO node_migrations (version) VALUES (?)", [
           version,
         ]);
-  });
+  }, { timeout: 600000 });
 }
 if (
   process.argv[1] &&

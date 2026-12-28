@@ -29,16 +29,22 @@ EventBus.on(EVENT_TYPES.WS_OPP_SCORE_SUBMITTED, ({ matchId, opponent_name }) => 
 });
 
 // tiebreak_started fires both on first tiebreak AND on reset (equal scores again)
-EventBus.on(EVENT_TYPES.WS_TIEBREAK_STARTED, ({ matchId: tbMatchId, parentMatchId }) => {
+EventBus.on(EVENT_TYPES.WS_TIEBREAK_STARTED, ({ matchId: tbMatchId, parentMatchId, tiebreak_round }) => {
   const matchId = parentMatchId || tbMatchId;
   const ms = STATE.activeMatches[matchId];
   if (!ms) return;
+
+  const round = tiebreak_round ?? 1;
+  // The submission response or a status refresh can open this round first.
+  if (ms._tiebreakRequired && tiebreak_round != null && round <= (ms._tiebreakRound ?? 1)) return;
 
   ms._totalSubmitting   = false;
   ms._oppSubmitNotified = false;
   ms._tiebreakRequired  = true;
   ms._tiebreakSubmitted = false;
   ms._tiebreakMatchId   = tbMatchId;
+  ms._tiebreakRound     = round;
+  _syncInputStage(ms);
   ms._tiebreakInput = [];
 
   if (STATE.currentMatchId !== matchId) {
@@ -64,6 +70,7 @@ async function checkTotalComplete() {
   if (!ms || ms.complete) return;
   const count = ms._tiebreakRequired ? 1 : ms.arrowCount;
   const wasTiebreak = ms._tiebreakRequired;
+  const stage = _inputStage(ms);
   if (!arrowValues.slice(0, count).every(v => v !== null)) return;
   if (ms._totalSubmitting) return;
 
@@ -97,10 +104,15 @@ async function checkTotalComplete() {
   const result = await _submitScoreToServer(arrowValues.slice(0, count));
   if (STATE.activeMatches[ms.id] !== ms || ms.complete) return;
   const isActive = STATE.currentMatchId === ms.id;
-  if (!result) { ms._totalSubmitting = false; if (isActive) _setNumpadDisabled(false); return; }
+  if (!result) { ms._totalSubmitting = false; if (isActive) _setNumpadDisabled(Boolean(_inputLocked(ms))); return; }
+  _markAccepted(ms, stage);
+  if (!wasTiebreak) { ms._seriesSubmitted = true; ms._totalMyScore = myScore; }
+  saveMatchState();
   if (!isActive) { ms._totalSubmitting = false; await _fetchAndResolveMatch(ms.id); return; }
 
   if (result.scoring === 'tiebreak' || result.tiebreak_required) {
+    // The event of the next round arrived before this response.
+    if (wasTiebreak && result.tiebreak_waiting && result.tiebreak_round < ms._tiebreakRound) return;
     if (result.tiebreak_waiting) {
       // The other player has not submitted this round yet. Keep the arrow
       // visible and lock the input instead of treating the response as a
@@ -109,8 +121,11 @@ async function checkTotalComplete() {
       ms._tiebreakSubmitted = true;
       ms._tiebreakRequired  = true;
       ms._tiebreakMatchId   = result.tiebreak_match_id || ms._tiebreakMatchId;
+      ms._tiebreakRound     = result.tiebreak_round ?? ms._tiebreakRound ?? 1;
+      _syncInputStage(ms);
       saveMatchState();
       _setStatus(`Score submitted — waiting for ${ms.oppName}…`);
+      _scheduleTotalRecovery(ms.id);
       return;
     }
 
@@ -119,11 +134,9 @@ async function checkTotalComplete() {
     ms._tiebreakRequired  = true;
     ms._tiebreakSubmitted = false;  // player still needs to shoot
     ms._tiebreakMatchId   = result.tiebreak_match_id || null;
-    if (!wasTiebreak) ms._totalMyScore = myScore;
-    ms._tiebreakInput = [];
-    // Reset to 1-arrow tiebreak input
-    arrowValues       = [null];
-    activeArrowIndex  = 0;
+    ms._tiebreakRound     = result.tiebreak_round ?? (wasTiebreak ? (ms._tiebreakRound ?? 1) + 1 : 1);
+    // The start event can open the round first. Keep an arrow entered since then.
+    _syncInputStage(ms);
     saveMatchState();
     renderMatchScene();   // switches UI to 1-arrow mode
     _setNumpadDisabled(false);
@@ -149,7 +162,10 @@ function _doBotTiebreak(baseScore) {
   const ms = STATE.matchState;
   if (!ms) return;
 
+  if (ms._tiebreakRequired) ms._tiebreakRound = (ms._tiebreakRound ?? 1) + 1;
   ms._tiebreakRequired = true;
+  _syncInputStage(ms);
+  ms._tiebreakInput = [];
   ms._tiebreakSubmitted = false;
   ms._botTiebreakBaseScore = baseScore;
   ms._totalSubmitting = false;

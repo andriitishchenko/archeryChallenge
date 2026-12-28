@@ -9,13 +9,14 @@ import { migrate, verifySchema } from "./migrate.js";
 import { Domain } from "./domain.js";
 import { Realtime } from "./realtime.js";
 import { expire } from "./expiry.js";
-import { schemas, parse, fail, HttpError } from "./validation.js";
+import { schemas, parse, rejectNul, fail, HttpError } from "./validation.js";
 import {
   currentUser,
   tokens,
   tokenUser,
   hashPassword,
   verifyPassword,
+  unknownUserHash,
   RateLimiter,
   createReset,
   sendResetEmail,
@@ -74,19 +75,28 @@ export async function createApplication({
     path,
     auth,
     handler,
-    { rate = false, status = 200 } = {},
+    { rate = false, status = 200, prepare } = {},
   ) =>
     app[method](path, async (req, res, next) => {
       try {
         if (rate)
           limiter.check(req.ip, req.path === "/api/guest");
+        rejectNul(req.params);
+        // Slow work, such as password hashing, must not hold the serial queue.
+        const prepared = await prepare?.(req);
         const events = [];
         // Keep reads and writes in the same serial transaction boundary.
         const result = await db.transaction(async (tx) => {
           const user = auth
             ? await currentUser(req, tx, c, auth === "optional")
             : null;
-          return handler({ req, user, tx, d: new Domain(tx, events) });
+          return handler({
+            req,
+            user,
+            tx,
+            d: new Domain(tx, events),
+            prepared,
+          });
         });
         realtime.dispatch(events);
         res.status(status);
@@ -122,8 +132,7 @@ export async function createApplication({
     "post",
     "/api/auth/register",
     "optional",
-    async ({ req, user, tx }) => {
-      const body = parse(schemas.register, req.body);
+    async ({ user, tx, prepared: { body, hash } }) => {
       if (
         await tx.get("SELECT id FROM users WHERE LOWER(email)=LOWER(?)", [
           body.email,
@@ -141,7 +150,7 @@ export async function createApplication({
         target = {
           ...user,
           email: body.email,
-          hashed_password: await hashPassword(body.password),
+          hashed_password: hash,
           is_guest: false,
         };
         await tx.update("users", user.id, {
@@ -154,35 +163,55 @@ export async function createApplication({
         target = await tx.insert("users", {
           id: `AM-${Date.now().toString(36).toUpperCase()}-${randomBytes(6).toString("hex").toUpperCase()}`,
           email: body.email,
-          hashed_password: await hashPassword(body.password),
+          hashed_password: hash,
           is_guest: false,
           created_at: now(),
           last_seen: now(),
         });
       return tokens(target, c);
     },
-    { rate: true },
+    {
+      rate: true,
+      prepare: async (req) => {
+        const body = parse(schemas.register, req.body);
+        return { body, hash: await hashPassword(body.password) };
+      },
+    },
   );
   route(
     "post",
     "/api/auth/login",
     false,
-    async ({ req, tx }) => {
-      const body = parse(schemas.login, req.body),
-        user =
-          (await tx.get("SELECT * FROM users WHERE email=?", [body.email])) ||
-          (await tx.get("SELECT * FROM users WHERE LOWER(email)=LOWER(?)", [
-            body.email,
-          ]));
-      if (
-        !user?.hashed_password ||
-        !(await verifyPassword(body.password, user.hashed_password))
-      )
+    async ({ tx, prepared }) => {
+      const user = await tx.get("SELECT * FROM users WHERE id=?", [
+        prepared.id,
+      ]);
+      // The password can change between the check and this transaction.
+      if (user?.hashed_password !== prepared.hash)
         fail(401, "Invalid credentials");
       await tx.update("users", user.id, { last_seen: now() });
       return tokens(user, c);
     },
-    { rate: true },
+    {
+      rate: true,
+      prepare: async (req) => {
+        const body = parse(schemas.login, req.body);
+        const user = await db.transaction(
+          async (tx) =>
+            (await tx.get("SELECT * FROM users WHERE email=?", [body.email])) ||
+            (await tx.get("SELECT * FROM users WHERE LOWER(email)=LOWER(?)", [
+              body.email,
+            ])),
+        );
+        // Unknown accounts take the same time as known accounts.
+        const valid = await verifyPassword(
+          body.password,
+          user?.hashed_password || unknownUserHash,
+        );
+        if (!valid || !user?.hashed_password) fail(401, "Invalid credentials");
+        return { id: user.id, hash: user.hashed_password };
+      },
+    },
   );
   // Email transport runs after commit, so a slow SMTP server does not hold a database transaction.
   app.post("/api/auth/forgot-password", async (req, res, next) => {
@@ -210,10 +239,8 @@ export async function createApplication({
     "post",
     "/api/auth/reset-password",
     false,
-    async ({ req, tx, d }) => {
-      if (!c.PASSWORD_RESET_ENABLED) fail(503, "Password recovery is unavailable");
-      const body = parse(schemas.reset, req.body),
-        time = now();
+    async ({ tx, d, prepared: { body, hash } }) => {
+      const time = now();
       const reset = await tx.get(
         "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>?",
         [resetHash(body.token), time],
@@ -225,7 +252,7 @@ export async function createApplication({
       if (!user || user.is_guest || !user.email)
         fail(400, "Reset link is invalid or expired");
       await tx.update("users", user.id, {
-        hashed_password: await hashPassword(body.password),
+        hashed_password: hash,
         is_guest: false,
         last_seen: time,
         credential_version: (user.credential_version ?? 0) + 1,
@@ -237,7 +264,15 @@ export async function createApplication({
       d.events.push({ revoke: user.id });
       return { message: "Your password has been reset. You can now sign in." };
     },
-    { rate: true },
+    {
+      rate: true,
+      prepare: async (req) => {
+        if (!c.PASSWORD_RESET_ENABLED)
+          fail(503, "Password recovery is unavailable");
+        const body = parse(schemas.reset, req.body);
+        return { body, hash: await hashPassword(body.password) };
+      },
+    },
   );
   route("post", "/api/auth/refresh", false, async ({ req, tx }) => {
     const body = parse(schemas.refresh, req.body),
@@ -334,17 +369,17 @@ export async function createApplication({
       fail(400, "Deadline required for scheduled challenges");
     if (body.invite_message?.length > 200)
       fail(400, "Invite message max 200 characters");
-    if (body.deadline)
-      body.deadline = new Date(
+    if (body.deadline) {
+      const deadline = new Date(
         /Z$|[+-]\d\d:\d\d$/.test(body.deadline)
           ? body.deadline
           : `${body.deadline}Z`,
-      )
-        .toISOString()
-        .replace("T", " ")
-        .replace("Z", "");
-    if (body.match_type === "scheduled" && Date.parse(body.deadline.replace(" ", "T") + "Z") <= Date.now())
-      fail(400, "Deadline must be in the future");
+      );
+      if (!(deadline.getTime() > Date.now()))
+        fail(400, "Deadline must be in the future");
+      if (deadline.getUTCFullYear() > 9999) fail(400, "Deadline is out of range");
+      body.deadline = deadline.toISOString().replace("T", " ").replace("Z", "");
+    }
     const ch = await d.newChallenge(user.id, {
         ...body,
         arrow_count: body.scoring === "total" ? body.arrow_count : null,
@@ -406,6 +441,15 @@ export async function createApplication({
       );
       if (active)
         fail(400, "Cannot delete — a match is in progress. Forfeit first.");
+      // Ratings and rematches of both players use the settings of a played challenge.
+      const played = await tx.get(
+        "SELECT id FROM matches WHERE challenge_id=? AND status='complete' LIMIT 1",
+        [ch.id],
+      );
+      if (played) {
+        await tx.update("challenges", ch.id, { is_active: false });
+        return;
+      }
       await tx.run(
         "UPDATE matches SET challenge_id=NULL WHERE challenge_id=?",
         [ch.id],

@@ -14,7 +14,7 @@
     "CREATE UNIQUE INDEX ix_password_reset_tokens_token_hash ON password_reset_tokens (token_hash)",
     "CREATE INDEX ix_password_reset_tokens_user_id ON password_reset_tokens (user_id)",
     "CREATE TABLE profiles (\n\tuser_id VARCHAR NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tgender VARCHAR(6) NOT NULL, \n\tage VARCHAR(9) NOT NULL, \n\tbow_type VARCHAR(8) NOT NULL, \n\tskill_level VARCHAR(8) NOT NULL, \n\tcountry VARCHAR(64) NOT NULL, \n\tupdated_at DATETIME, \n\tPRIMARY KEY (user_id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
-    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at DATETIME, \n\tcompleted_at DATETIME, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tlast_activity_at DATETIME,\n\trematch_of_match_id VARCHAR,\n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL,\n\tFOREIGN KEY(rematch_of_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
+    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at DATETIME, \n\tcompleted_at DATETIME, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tlast_activity_at DATETIME,\n\trematch_of_match_id VARCHAR,\n\ttiebreak_round INTEGER DEFAULT 1 NOT NULL,\n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL,\n\tFOREIGN KEY(rematch_of_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
     "CREATE INDEX ix_matches_challenge_id ON matches (challenge_id)",
     "CREATE INDEX ix_matches_parent_match_id ON matches (parent_match_id)",
     "CREATE INDEX ix_matches_status ON matches (status)",
@@ -51,7 +51,7 @@
     "CREATE UNIQUE INDEX ix_password_reset_tokens_token_hash ON password_reset_tokens (token_hash)",
     "CREATE INDEX ix_password_reset_tokens_user_id ON password_reset_tokens (user_id)",
     "CREATE TABLE profiles (\n\tuser_id VARCHAR NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tgender genderenum NOT NULL, \n\tage ageenum NOT NULL, \n\tbow_type bowtypeenum NOT NULL, \n\tskill_level skilllevelenum NOT NULL, \n\tcountry VARCHAR(64) NOT NULL, \n\tupdated_at TIMESTAMP WITHOUT TIME ZONE, \n\tPRIMARY KEY (user_id), \n\tFOREIGN KEY(user_id) REFERENCES users (id)\n)",
-    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tcompleted_at TIMESTAMP WITHOUT TIME ZONE, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tlast_activity_at TIMESTAMP WITHOUT TIME ZONE,\n\trematch_of_match_id VARCHAR,\n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL,\n\tFOREIGN KEY(rematch_of_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
+    "CREATE TABLE matches (\n\tid VARCHAR NOT NULL, \n\tchallenge_id VARCHAR, \n\tparent_match_id VARCHAR, \n\tstatus VARCHAR, \n\tcreated_at TIMESTAMP WITHOUT TIME ZONE, \n\tcompleted_at TIMESTAMP WITHOUT TIME ZONE, \n\tfirst_to_act VARCHAR, \n\trematch_status VARCHAR, \n\trematch_proposed_by VARCHAR, \n\tlast_activity_at TIMESTAMP WITHOUT TIME ZONE,\n\trematch_of_match_id VARCHAR,\n\ttiebreak_round INTEGER DEFAULT 1 NOT NULL,\n\tPRIMARY KEY (id), \n\tFOREIGN KEY(challenge_id) REFERENCES challenges (id) ON DELETE SET NULL, \n\tFOREIGN KEY(parent_match_id) REFERENCES matches (id) ON DELETE SET NULL,\n\tFOREIGN KEY(rematch_of_match_id) REFERENCES matches (id) ON DELETE SET NULL\n)",
     "CREATE INDEX ix_matches_challenge_id ON matches (challenge_id)",
     "CREATE INDEX ix_matches_parent_match_id ON matches (parent_match_id)",
     "CREATE INDEX ix_matches_status ON matches (status)",
@@ -478,6 +478,12 @@
           "nullable": true,
           "pk": false,
           "type": "VARCHAR"
+        },
+        {
+          "name": "tiebreak_round",
+          "nullable": false,
+          "pk": false,
+          "type": "INTEGER"
         }
       ],
       "indexes": [

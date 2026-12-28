@@ -19,6 +19,9 @@ export function trimPassword(value) {
 }
 export const hashPassword = (password) =>
   bcrypt.hash(trimPassword(password), 12);
+// A valid hash of a random value that no account uses.
+export const unknownUserHash =
+  "$2b$12$99D8dVrEYx3ji2NN8kVtnOEP40FOwOXvd1VFnCJ8neIUlswmwEX3q";
 export const verifyPassword = (password, hash) =>
   bcrypt.compare(trimPassword(password), hash).catch(() => false);
 export function tokens(user, c) {
@@ -129,7 +132,8 @@ export async function sendResetEmail(recipient, resetUrl, c) {
   const smtp = nodemailer.createTransport({
     host: c.SMTP_HOST,
     port: c.SMTP_PORT,
-    secure: false,
+    // Port 465 uses TLS from the first byte. Other ports use STARTTLS.
+    secure: c.SMTP_PORT === 465,
     requireTLS: c.SMTP_USE_TLS,
     ignoreTLS: !c.SMTP_USE_TLS,
     connectionTimeout: 10000,

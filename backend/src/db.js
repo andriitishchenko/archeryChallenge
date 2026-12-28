@@ -59,7 +59,9 @@ export function encode(data) {
     ]),
   );
 }
-export async function openDatabase(url) {
+// A stopped query must not hold the serial queue forever.
+export const QUERY_TIMEOUT_MS = 15000;
+export async function openDatabase(url, { queryTimeout = QUERY_TIMEOUT_MS } = {}) {
   let sqlite, pool;
   if (url.startsWith("sqlite:///")) {
     const path = url.slice(10);
@@ -70,14 +72,18 @@ export async function openDatabase(url) {
       "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;",
     );
   } else if (/^postgres(ql)?:/.test(url)) {
-    pool = new pg.Pool({ connectionString: url });
+    pool = new pg.Pool({
+      connectionString: url,
+      connectionTimeoutMillis: queryTimeout,
+      keepAlive: true,
+    });
     // An idle connection can be closed by the server. Without a listener that stops the process.
     pool.on("error", (error) =>
       console.error(`Database idle connection failed: ${error.code || error.constructor.name}`),
     );
     pg.types.setTypeParser(1114, (value) => value.replace(" ", "T"));
   } else throw new Error("Unsupported DATABASE_URL");
-  const query = async (sql, params = [], client = pool) => {
+  const query = async (sql, params = [], client = pool, timeout = queryTimeout) => {
     if (sqlite) {
       const statement = sqlite.prepare(sql);
       const args = params.map((v) => (typeof v === "boolean" ? Number(v) : v));
@@ -88,16 +94,17 @@ export async function openDatabase(url) {
     }
     let i = 0;
     return (
-      await client.query(
-        sql.replace(/\?/g, () => `$${++i}`),
-        params,
-      )
+      await client.query({
+        text: sql.replace(/\?/g, () => `$${++i}`),
+        values: params,
+        query_timeout: timeout,
+      })
     ).rows;
   };
-  const make = (client) => ({
-    all: (sql, params) => query(sql, params, client),
-    get: async (sql, params) => (await query(sql, params, client))[0] ?? null,
-    run: (sql, params) => query(sql, params, client),
+  const make = (client, timeout) => ({
+    all: (sql, params) => query(sql, params, client, timeout),
+    get: async (sql, params) => (await query(sql, params, client, timeout))[0] ?? null,
+    run: (sql, params) => query(sql, params, client, timeout),
     insert: async (table, values) => {
       const data = encode(values),
         keys = Object.keys(data);
@@ -106,6 +113,7 @@ export async function openDatabase(url) {
           `INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?")}) RETURNING *`,
           Object.values(data),
           client,
+          timeout,
         )
       )[0];
     },
@@ -116,6 +124,7 @@ export async function openDatabase(url) {
         `UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(",")} WHERE ${column}=?`,
         [...Object.values(data), id],
         client,
+        timeout,
       );
     },
   });
@@ -123,10 +132,10 @@ export async function openDatabase(url) {
   // A serial queue prevents overlapping transactions on the shared SQLite handle.
   // The same queue keeps domain operations serial in the single PostgreSQL worker.
   let tail = Promise.resolve();
-  db.transaction = (fn) => {
+  db.transaction = (fn, { timeout = queryTimeout } = {}) => {
     const work = tail.then(async () => {
       const client = pool ? await pool.connect() : undefined;
-      const tx = make(client);
+      const tx = make(client, timeout);
       let broken = false;
       const onError = () => {
         broken = true;
@@ -135,10 +144,16 @@ export async function openDatabase(url) {
       try {
         await query(sqlite ? "BEGIN IMMEDIATE" : "BEGIN", [], client);
         const result = await fn(tx);
-        await query("COMMIT", [], client);
+        await query("COMMIT", [], client, timeout);
         return result;
       } catch (error) {
-        await query("ROLLBACK", [], client).catch(() => {});
+        // The connection still waits for a query that timed out. Discard it.
+        // The server rolls back when the connection closes.
+        if (pool && error.message === "Query read timeout") broken = true;
+        if (!broken)
+          await query("ROLLBACK", [], client).catch(() => {
+            broken = true;
+          });
         throw error;
       } finally {
         client?.off("error", onError);

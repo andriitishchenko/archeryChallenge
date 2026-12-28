@@ -9,6 +9,8 @@ export class HttpError extends Error {
 export const fail = (status, message) => {
   throw new HttpError(status, message);
 };
+// Clients without round support omit this field.
+const round = z.number().int().min(1).nullable().optional();
 const score = z.number().int().min(0).max(10);
 const email = z
   .string()
@@ -61,6 +63,7 @@ export const schemas = {
   set: z.object({
     set_number: z.number().int(),
     arrows: z.array(score).min(1).max(3),
+    tiebreak_round: round,
   }),
   score: z
     .object({
@@ -74,6 +77,7 @@ export const schemas = {
         )
         .min(1)
         .max(360),
+      tiebreak_round: round,
     })
     .refine(
       (s) =>
@@ -81,7 +85,18 @@ export const schemas = {
       "Arrow indices must be unique",
     ),
 };
+// PostgreSQL text cannot store a NUL character.
+const hasNul = (value) =>
+  typeof value === "string"
+    ? value.includes("\0")
+    : value !== null &&
+      typeof value === "object" &&
+      Object.values(value).some(hasNul);
+export function rejectNul(value) {
+  if (hasNul(value)) fail(422, "Text must not contain a NUL character");
+}
 export function parse(schema, body) {
+  rejectNul(body);
   const result = schema.safeParse(body);
   if (!result.success)
     fail(

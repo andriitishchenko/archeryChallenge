@@ -83,10 +83,14 @@ EventBus.on(EVENT_TYPES.WS_SET_RESOLVED, ({ matchId, set_number, scores, winner_
   ms.currentSet  = set_number + 1;
   ms.firstToAct  = next_first;
   delete ms._pendingSetNumber;
+  _syncInputStage(ms);
   ms.setArrowValues = [];
   saveMatchState();
 
   if (isActive) {
+    // The cells keep the old set until _nextSet(), but new input starts empty.
+    arrowValues = new Array(3).fill(null);
+    activeArrowIndex = 0;
     refreshSetScore();
     _showOppSetArrows(oppData.total, []);
     const youWon  = winner_id === myId;
@@ -106,12 +110,22 @@ EventBus.on(EVENT_TYPES.WS_SET_RESOLVED, ({ matchId, set_number, scores, winner_
 
 // Set-system sudden death starts on the server when five sets finish tied.
 // The event is also needed by a player who has already left the match screen.
-EventBus.on(EVENT_TYPES.WS_SET_TIEBREAK_STARTED, ({ matchId, scores, next_first }) => {
+EventBus.on(EVENT_TYPES.WS_SET_TIEBREAK_STARTED, ({ matchId, scores, next_first, tiebreak_round }) => {
   const ms = STATE.activeMatches[matchId];
   if (!ms) return;
 
-  ms._tiebreak = true;
-  ms._pendingTiebreak = false;
+  const currentRound = ms._tiebreakRound ?? 1;
+  const round = tiebreak_round ?? currentRound;
+  if (ms._tiebreak && round < currentRound) return;
+  // The submission response or a status refresh can open this round first.
+  const alreadyOpen = ms._tiebreak && tiebreak_round === currentRound;
+  if (!alreadyOpen) {
+    ms._tiebreak = true;
+    ms._tiebreakRound = round;
+    ms._pendingTiebreak = false;
+    delete ms._pendingSetNumber;
+    _syncInputStage(ms);
+  }
   if (scores) {
     const myData = scores[STATE.userId];
     const oppId = Object.keys(scores).find(id => id !== STATE.userId);
@@ -121,7 +135,9 @@ EventBus.on(EVENT_TYPES.WS_SET_TIEBREAK_STARTED, ({ matchId, scores, next_first 
   }
   if (next_first) ms.firstToAct = next_first;
   saveMatchState();
-  if (STATE.currentMatchId === matchId) {
+  if (alreadyOpen) {
+    // Keep an arrow that is already entered in this round.
+  } else if (STATE.currentMatchId === matchId) {
     _startTiebreak();
   } else {
     showToast(`${ms.oppName || 'Opponent'} — sudden death started.`, 'info');
@@ -198,6 +214,7 @@ async function resolveSet() {
     ms._setSubmitting = false;
     if (!result) throw Object.assign(new Error('Could not connect. Try again.'), { status: 0 });
     if (STATE.activeMatches[ms.id] !== ms || ms.complete) return;
+    _markAccepted(ms, `set-${setNumber}`);
     _applySetResult(result, ms.id);
   } catch (e) {
     ms._setSubmitting = false;
@@ -209,7 +226,7 @@ async function resolveSet() {
       _setStatus('This match is no longer available.');
       return;
     }
-    if (e?.status === 0) { _retrySubmissionLater(ms); return; }
+    if (_isTemporaryError(e)) { _retrySubmissionLater(ms); return; }
     ms._inputRejected = true;
     if (e?.status !== 422) showToast(e.message || 'Could not submit set', 'error');
     await _fetchAndResolveMatch(ms.id);
@@ -274,6 +291,13 @@ function _applySetResult(result, targetMatchId) {
   ms.setOppScore     = result.opp_set_points;
   ms.currentSet      = setNumber + 1;
   if (result.next_first_to_act) ms.firstToAct = result.next_first_to_act;
+  // The start event can open the shoot-off before this response.
+  const alreadyOpen = ms._tiebreak === true;
+  if (result.tiebreak_required) {
+    ms._tiebreak = true;
+    ms._tiebreakRound = result.tiebreak_round ?? ms._tiebreakRound ?? 1;
+  }
+  if (!result.match_complete) _syncInputStage(ms);
 
   const myName  = ms.myName  || STATE.profile?.name || 'You';
   const oppName = ms.oppName || 'Opponent';
@@ -293,7 +317,7 @@ function _applySetResult(result, targetMatchId) {
       _setStatus(`Set ${setNumber}: ${myName} ${result.my_set_total} – ${oppName} ${result.opp_set_total} — ${label}  [${result.my_set_points}:${result.opp_set_points}]  ${nextMsg}`);
     }
     if      (result.tiebreak_required) {
-      _startTiebreak();
+      if (!alreadyOpen) _startTiebreak();
       // Confirm the transition from the server so a stale local 5:5 score
       // cannot remain beside the sudden-death UI.
       _fetchAndResolveMatch(mid);
@@ -303,7 +327,6 @@ function _applySetResult(result, targetMatchId) {
   } else if (result.match_complete) {
     completeMatch(ms.setMyScore, ms.setOppScore, mid, result.match_result ?? null);
   } else if (result.tiebreak_required) {
-    ms._tiebreak = true;
     saveMatchState();
     showToast(`${oppName} — sudden death started.`, 'info');
   }
@@ -315,13 +338,17 @@ function _nextSet(prevSetNumber, matchId = STATE.currentMatchId) {
   if (!ms || ms.complete || STATE.currentMatchId !== matchId || ms._tiebreak || ms.currentSet !== prevSetNumber + 1 || ms._preparedSet === ms.currentSet) return;
   ms._preparedSet = ms.currentSet;
   delete ms._pendingSetNumber;
-  arrowValues       = new Array(3).fill(null);
-  ms.setArrowValues = [];
   ms._oppSetArrows  = [];   // reset live opponent arrows for new set
-  activeArrowIndex  = 0;
-  buildSetArrowRow();
-  refreshSetArrowCells();
-  _setNumpadDisabled(false);
+  // A fast opponent can open the input before this delayed call. Keep arrows
+  // that the user already entered for the new set.
+  if (ms._unsentStage !== _inputStage(ms)) {
+    arrowValues       = new Array(3).fill(null);
+    ms.setArrowValues = [];
+    activeArrowIndex  = 0;
+    buildSetArrowRow();
+    refreshSetArrowCells();
+  }
+  _setNumpadDisabled(Boolean(ms._setSubmitting));
   _oppIndicatorHide();  // clear previous set's indicator
   document.getElementById('set-progress').textContent = `Set ${ms.currentSet}`;
   if (ms.firstToAct) {
@@ -337,6 +364,7 @@ function _nextSet(prevSetNumber, matchId = STATE.currentMatchId) {
 function _startTiebreak() {
   const ms = STATE.matchState;
   ms._tiebreak      = true;
+  _syncInputStage(ms);
   ms._pendingTiebreak = false;
   ms._tiebreakSubmitting = false;
   ms._botShadow = null;
@@ -369,6 +397,9 @@ async function resolveTiebreak() {
       showToast(`Both shot ${myArrow}! Shoot again.`, 'info');
       ms._botShadow = null;
       ms._tiebreakSubmitting = false;
+      ms._tiebreakRound = (ms._tiebreakRound ?? 1) + 1;
+      _syncInputStage(ms);
+      saveMatchState();
       arrowValues = [null]; activeArrowIndex = 0;
       refreshSetArrowCells(); _setNumpadDisabled(false); _setStatus('');
       return;
@@ -384,12 +415,16 @@ async function resolveTiebreak() {
     return;
   }
 
+  const round = ms._tiebreakRound ?? 1;
   try {
     const result = await api('POST', `/api/matches/${ms.id}/set`, {
-      set_number: 0, arrows: [myArrow],
+      set_number: 0, arrows: [myArrow], tiebreak_round: round,
     });
     if (!result) throw Object.assign(new Error('Could not connect. Try again.'), { status: 0 });
     if (STATE.activeMatches[ms.id] !== ms || ms.complete) return;
+    _markAccepted(ms, `shoot-off-${round}`);
+    // The event of the next round arrived before this response.
+    if (!result.match_complete && (ms._tiebreakRound ?? 1) > round) { ms._tiebreakSubmitting = false; return; }
     if (!result.both_submitted) {
       if (STATE.currentMatchId === ms.id) _setStatus(`Tiebreak: waiting for ${ms.oppName}…`);
       ms._pendingTiebreak = true;
@@ -401,7 +436,10 @@ async function resolveTiebreak() {
       showToast('Both shot equal! Shoot one more arrow.', 'info');
       ms._pendingTiebreak = false;
       ms._tiebreakSubmitting = false;
+      ms._tiebreakRound = result.tiebreak_round ?? round + 1;
+      _syncInputStage(ms);
       ms.setArrowValues = [];
+      saveMatchState();
       if (STATE.currentMatchId === ms.id) {
         arrowValues = [null]; activeArrowIndex = 0;
         refreshSetArrowCells(); _setNumpadDisabled(false); _setStatus('');
@@ -424,7 +462,7 @@ async function resolveTiebreak() {
       _setStatus('This match is no longer available.');
       return;
     }
-    if (e?.status === 0) { _retrySubmissionLater(ms); return; }
+    if (_isTemporaryError(e)) { _retrySubmissionLater(ms); return; }
     ms._inputRejected = true;
     if (e?.status !== 422) showToast(e.message || 'Could not submit tiebreak', 'error');
     await _fetchAndResolveMatch(ms.id);

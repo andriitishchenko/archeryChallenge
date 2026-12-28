@@ -481,7 +481,8 @@ test("version-5 migration preserves legacy match fields and backfills activity a
       .hashed_password,
     "unchanged-hash",
   );
-  assert.equal((await db.get("SELECT version FROM schema_version")).version, 6);
+  assert.equal((await db.get("SELECT version FROM schema_version")).version, 7);
+  assert.equal((await db.get("SELECT tiebreak_round FROM matches")).tiebreak_round, 1);
 });
 
 test("a failed version-5 upgrade rolls back every added column and keeps all original rows", async (t) => {

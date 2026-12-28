@@ -182,11 +182,16 @@ async function _refreshMatchScene() {
   if (ms.isBot || ms.id.startsWith('local-')) {
     // Bot matches are local-only and have no server status to restore. A
     // restored bot with local input must remain usable after reload.
-    if (STATE.currentMatchId === ms.id) renderMatchScene();
+    if (STATE.currentMatchId === ms.id) {
+      renderMatchScene();
+      EventBus.emit(EVENT_TYPES.APP_MATCH_INPUT_READY, { matchId: ms.id });
+    }
     return;
   }
+  // Show this match at once. The scene can still hold the cells of another match.
+  renderMatchScene();
+  _setNumpadDisabled(true);
   if (ms.id === ms.challengeId) {
-    _setNumpadDisabled(true);
     _setStatus('Waiting for opponent to join…');
     return;
   }

@@ -88,6 +88,7 @@ test('a complete unsent series is submitted again after a lost connection', asyn
   const h = harness(['match/score-input.js', 'match/set-mode.js']);
   const ms = h.match('one');
   ms.setArrowValues = [9, 9, 8];
+  ms._unsentStage = 'set-1';
   let calls = 0;
   h.context.api = async () => { calls++; throw Object.assign(new Error('offline'), { status: 0 }); };
   h.run('arrowValues = [9, 9, 8]');

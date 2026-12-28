@@ -59,10 +59,11 @@ async function handleLogin() {
     showUI();
     WS.connect();
     EventBus.emit(EVENT_TYPES.APP_SESSION_READY, { userId: STATE.userId });
-    const invite = new URLSearchParams(location.search).get('c');
-    if (invite && STATE.profile) handleChallengeLink(invite);
-    else showScene(STATE.profile ? 'list-challenge' : 'settings');
     showToast('Welcome back!', 'success');
+    if (!STATE.profile) { showScene('settings'); return; }
+    await restoreActiveMatchesFromServer();
+    const invite = new URLSearchParams(location.search).get('c');
+    if (invite) await handleChallengeLink(invite);
   } catch (e) {
     showToast(e.message || 'Login failed', 'error');
   }
