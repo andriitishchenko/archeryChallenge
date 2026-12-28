@@ -138,6 +138,15 @@ function switchToMatch(matchId) {
   EventBus.emit(EVENT_TYPES.APP_MATCH_SWITCHED, { matchId, matchState: ms });
 }
 
+// A waiting live challenge uses its challenge ID as a temporary match ID.
+function _closeWaitingChallenge(challengeId) {
+  const ms = STATE.activeMatches[challengeId];
+  if (!ms || ms.isBot || ms.id !== ms.challengeId) return;
+  const displayed = STATE.currentMatchId === challengeId && STATE.currentScene === 'challenge';
+  _removeActiveMatch(challengeId);
+  if (displayed) showScene('my-challenges');
+}
+
 function _removeActiveMatch(matchId) {
   if (_botFallbackTimers[matchId]) {
     clearTimeout(_botFallbackTimers[matchId]);
@@ -449,6 +458,7 @@ async function _fetchAndResolveMatch(matchId, scheduleRecovery = true) {
       else if (status.opp_submitted) _setStatus(`${ms.oppName} already submitted — shoot your arrows!`);
       else _setStatus(status.judge_status || '');
       if (isSets && !setTiebreak && ms._oppSetArrows.length) _showOppSetLive(ms.oppName, ms._oppSetArrows);
+      if (!locked) EventBus.emit(EVENT_TYPES.APP_MATCH_INPUT_READY, { matchId });
     }
     if (scheduleRecovery && isSets && status.my_submitted) {
       if (setTiebreak) _scheduleSetTiebreakRecovery(matchId);
@@ -643,7 +653,8 @@ EventBus.on(EVENT_TYPES.WS_REMATCH_PROPOSED, ({
     });
     return;
   }
-  showToast(`${escHtml(proposed_by || 'Opponent')} wants a rematch! Check My Challenges.`, 'info');
+  showToast(`${proposed_by || 'Opponent'} wants a rematch! Check My Challenges.`, 'info');
+  if (STATE.currentScene === 'my-challenges') refreshMyChallenges();
 });
 
 EventBus.on(EVENT_TYPES.WS_REMATCH_ACCEPTED, (payload) => {
@@ -652,7 +663,7 @@ EventBus.on(EVENT_TYPES.WS_REMATCH_ACCEPTED, (payload) => {
   if (STATE.activeMatches[data.match_id]) return; // dedup
   delete STATE.pendingRematches[data.match_id];
   EventBus.emit(EVENT_TYPES.APP_REMATCH_PENDING_CANCEL, {});
-  showToast(`${escHtml(data.opponent_name || prev.oppName || 'Opponent')} accepted the rematch!`, 'success');
+  showToast(`${data.opponent_name || prev.oppName || 'Opponent'} accepted the rematch!`, 'success');
   _launchRematchMatch({
     new_match_id: data.match_id, new_challenge_id: data.challenge_id,
     opponent_name: data.opponent_name || prev.oppName,
@@ -667,7 +678,7 @@ EventBus.on(EVENT_TYPES.WS_MATCH_READY, (payload) => {
   if (STATE.activeMatches[payload.matchId]) return; // dedup
   delete STATE.pendingRematches[payload.matchId];
   EventBus.emit(EVENT_TYPES.APP_REMATCH_OVERLAY_HIDE, {});
-  showToast(`${escHtml(payload.opponent_name || prev.oppName || 'Opponent')} is ready for a rematch!`, 'success');
+  showToast(`${payload.opponent_name || prev.oppName || 'Opponent'} is ready for a rematch!`, 'success');
   _launchRematchMatch({
     new_match_id: payload.matchId, new_challenge_id: payload.challengeId,
     opponent_name: payload.opponent_name || prev.oppName,
@@ -682,7 +693,8 @@ EventBus.on(EVENT_TYPES.WS_REMATCH_DECLINED, ({ matchId, declined_by }) => {
   delete STATE.pendingRematches[matchId];
   EventBus.emit(EVENT_TYPES.APP_REMATCH_PENDING_CANCEL, {});
   EventBus.emit(EVENT_TYPES.APP_REMATCH_ACTIONS_SHOW, {});
-  showToast(`${escHtml(declined_by || prev.oppName || 'Opponent')} declined the rematch`, 'info');
+  showToast(`${declined_by || prev.oppName || 'Opponent'} declined the rematch`, 'info');
+  if (STATE.currentScene === 'my-challenges') refreshMyChallenges();
 });
 
 EventBus.on(EVENT_TYPES.WS_REMATCH_CANCELLED, ({ matchId, cancelled_by }) => {
@@ -696,7 +708,7 @@ EventBus.on(EVENT_TYPES.WS_REMATCH_CANCELLED, ({ matchId, cancelled_by }) => {
     requestEl.classList.add('hidden');
     document.getElementById('complete-actions')?.classList.remove('hidden');
   }
-  showToast(`${escHtml(cancelled_by || prev.oppName || 'Opponent')} cancelled the rematch`, 'info');
+  showToast(`${cancelled_by || prev.oppName || 'Opponent'} cancelled the rematch`, 'info');
   if (typeof refreshMyChallenges === 'function') refreshMyChallenges();
 });
 

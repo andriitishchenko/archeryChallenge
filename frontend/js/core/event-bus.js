@@ -92,6 +92,9 @@ const EVENT_TYPES = Object.freeze({
   APP_MATCH_SWITCHED:         'app:match_switched',
   APP_ACTIVE_MATCHES_CHANGED: 'app:active_matches_changed',
 
+  // Unlocked, unsent input was restored from local state or after a failed request
+  APP_MATCH_INPUT_READY:      'app:match_input_ready',
+
   // Forfeit flow (two-step confirm handled in score-input.js)
   APP_FORFEIT_REQUESTED:      'app:forfeit_requested',
   APP_FORFEIT_CONFIRMED:      'app:forfeit_confirmed',

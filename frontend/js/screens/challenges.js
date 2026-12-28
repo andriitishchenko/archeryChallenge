@@ -12,6 +12,7 @@
 EventBus.on(EVENT_TYPES.WS_NEW_CHALLENGE, ({ challenge }) => {
   if (challenge.creator_id === STATE.userId) return;
   if (!_challengePassesFilters(challenge)) return;
+  if (STATE.challenges.some(c => c.id === challenge.id)) return;
   STATE.challenges.unshift(challenge);
   if (STATE.currentScene === 'list-challenge') renderChallengeList();
 });
@@ -47,10 +48,19 @@ EventBus.on(EVENT_TYPES.WS_MM_STATUS, ({ message }) => {
   if (statusEl) statusEl.innerHTML = `<span class="spinner"></span> ${escHtml(message)}`;
 });
 
-EventBus.on(EVENT_TYPES.WS_MM_MATCHED, ({ match_id, opponent, is_bot, scoring, arrow_count, distance }) => {
+EventBus.on(EVENT_TYPES.WS_MM_MATCHED, ({ match_id, challenge_id, opponent, is_bot, scoring, arrow_count, distance }) => {
   // Ignore late duplicate responses after this request already produced a
-  // match or switched to the local fallback.
-  if (!_matchmakingPending) return;
+  // match or switched to the local fallback. A late human match is stored on
+  // the server and its opponent waits, so keep it in the background.
+  if (!_matchmakingPending) {
+    if (is_bot || !scoring || STATE.activeMatches[match_id]) return;
+    startMatch({
+      id: challenge_id || `quick-${match_id}`, matchId: match_id, name: opponent?.name || 'Opponent',
+      distance, scoring, arrowCount: scoring === 'sets' ? 3 : arrow_count, _background: true,
+    });
+    showToast(`${opponent?.name || 'Opponent'} is ready for a quick match. See My Challenges.`, 'info');
+    return;
+  }
   _matchmakingPending = false;
   const statusEl = document.getElementById('find-status');
   const btn      = document.querySelector('.find-btn');
@@ -60,7 +70,8 @@ EventBus.on(EVENT_TYPES.WS_MM_MATCHED, ({ match_id, opponent, is_bot, scoring, a
     ? getBotMatchSettings()
     : scoring ? { ...getQuickMatchSettings(opponent?.bow_type || opponent?.bowType), scoring, arrowCount: scoring === 'sets' ? 3 : arrow_count } : getQuickMatchSettings(opponent?.bow_type || opponent?.bowType);
   startMatch({
-    id:         match_id,
+    // Equal IDs mark a challenge that still waits for an opponent.
+    id:         is_bot ? match_id : challenge_id || `quick-${match_id}`,
     matchId:    match_id,
     name:       opponent?.name || 'Opponent',
     distance:   distance || STATE.profile?.preferredDist || '30m',
@@ -84,6 +95,20 @@ EventBus.on(EVENT_TYPES.WS_MM_ERROR, ({ message }) => {
   if (statusEl) statusEl.textContent = '';
   if (btn) { btn.disabled = false; btn.textContent = 'Find Opponent'; }
   showToast(message || 'Could not start matchmaking', 'error');
+});
+
+// Another match started during a search. Stop the search so it cannot replace
+// that match later.
+EventBus.on(EVENT_TYPES.APP_MATCH_STARTED, ({ background }) => {
+  const btn = document.querySelector('.find-btn');
+  if (background || !btn?.disabled) return;
+  _matchmakingPending = false;
+  _matchmakingRequest++;
+  disconnectMatchmaking();
+  btn.disabled = false;
+  btn.textContent = 'Find Opponent';
+  const statusEl = document.getElementById('find-status');
+  if (statusEl) statusEl.textContent = '';
 });
 
 // ── Quick Find ────────────────────────────────────────────────────────────────
@@ -300,7 +325,9 @@ async function createChallenge() {
   if (type === 'scheduled') {
     const raw = document.getElementById('challenge-deadline').value;
     if (!raw) { showToast('Set a deadline', 'error'); return; }
-    deadline = new Date(raw).toISOString();
+    const date = new Date(raw);
+    if (!(date.getTime() > Date.now())) { showToast('Deadline must be in the future', 'error'); return; }
+    deadline = date.toISOString();
   }
 
   const payload = {
@@ -358,10 +385,11 @@ async function refreshMyChallenges() {
   const container = document.getElementById('my-challenges-list');
   container.innerHTML = `<div class="empty-state"><span class="spinner"></span></div>`;
 
-  let challenges = [];
+  let challenges = [], fromServer = false;
   try {
     const data = await api('GET', '/api/my-challenges');
-    if (Array.isArray(data)) challenges = [...data, ...STATE.myChallenges.filter(c => c.is_local)];
+    fromServer = Array.isArray(data);
+    if (fromServer) challenges = [...data, ...STATE.myChallenges.filter(c => c.is_local)];
     else challenges = STATE.myChallenges;
   } catch (e) {
     console.warn('Could not load my challenges:', e.message);
@@ -411,6 +439,14 @@ async function refreshMyChallenges() {
       _pendingTiebreak:   existing?._pendingTiebreak   || false,
     };
     STATE.activeMatches[ch.match_id] = existing ? Object.assign(existing, updated) : updated;
+  }
+
+  // Drop waiting entries for challenges that were deleted, expired, or joined.
+  if (fromServer) {
+    for (const [id, ms] of Object.entries(STATE.activeMatches)) {
+      const displayed = STATE.currentScene === 'challenge' && STATE.currentMatchId === id;
+      if (!displayed && !challenges.some(c => c.id === id && !c.match_id)) _closeWaitingChallenge(id);
+    }
   }
 
   const serverMatchIds = new Set(challenges.filter(c => c.match_id).map(c => c.match_id));
@@ -576,6 +612,7 @@ async function deleteChallenge(id) {
     if (!STATE.myChallenges.some(ch => ch.id === id && ch.is_local)) await api('DELETE', `/api/challenges/${id}`);
     STATE.myChallenges = STATE.myChallenges.filter(c => c.id !== id);
     localStorage.setItem('arrowmatch_my_challenges', JSON.stringify(STATE.myChallenges));
+    _closeWaitingChallenge(id);
     showToast('Challenge deleted', 'info');
     refreshMyChallenges();
   } catch (e) {
@@ -590,6 +627,14 @@ function copyPrivateLink(id) {
 
 // ── Invite link handler ───────────────────────────────────────────────────────
 
+// Remove a used invite from the address. A reload must not open it again.
+function _clearInviteParam() {
+  const params = new URLSearchParams(location.search);
+  params.delete('c');
+  const query = params.toString();
+  window.history.replaceState(window.history.state, '', `${location.pathname}${query ? `?${query}` : ''}`);
+}
+
 async function handleChallengeLink(code) {
   if (!STATE.profile) { showScene('settings'); showToast('Complete your profile to join this challenge.', 'info'); return; }
   showToast('Opening challenge…', 'info');
@@ -597,7 +642,10 @@ async function handleChallengeLink(code) {
   try {
     const ch = await api('GET', `/api/challenges/${code}`);
     if (ch) {
+      const joinedMatch = Object.values(STATE.activeMatches).find(ms => ms.challengeId === ch.id && ms.id !== ch.id);
+      if (joinedMatch) { _clearInviteParam(); switchToMatch(joinedMatch.id); return; }
       if (ch.creator_id === STATE.userId) {
+        _clearInviteParam();
         showToast('This is your own challenge — you cannot join it as an opponent', 'error');
         showScene('my-challenges');
         return;
@@ -606,6 +654,7 @@ async function handleChallengeLink(code) {
         try {
           const joined = await api('POST', `/api/challenges/${ch.id}/join`);
           if (joined?.match_id) {
+            _clearInviteParam();
             startMatch({
               id:         joined.challenge_id,   matchId:    joined.match_id,
               name:       joined.creator_name || ch.creator_name || 'Challenger',
@@ -617,17 +666,19 @@ async function handleChallengeLink(code) {
             return;
           }
         } catch (joinErr) {
-          if (joinErr?.status === 400) {
+          if (joinErr?.status > 0) {
+            if (joinErr.status === 400) _clearInviteParam();
             showToast(joinErr.message || 'Cannot join this challenge', 'error');
             showScene('list-challenge');
             return;
           }
         }
-      }
+      } else _clearInviteParam();
     }
     showToast('Challenge is unavailable. Reconnect or ask for a new link.', 'error');
     showScene('list-challenge');
   } catch (error) {
+    if (error.status === 404) _clearInviteParam();
     showToast(error.message || 'Could not open challenge', 'error');
     showScene('list-challenge');
   }
@@ -647,6 +698,13 @@ function toggleFilter(btn) {
     STATE.filters[key] = STATE.filters[key].filter(v => v !== val);
   }
   updateFilterBadge();
+  refreshChallengeList();
+}
+
+function setCountryFilter(country) {
+  STATE.filters.country = country;
+  updateFilterBadge();
+  refreshChallengeList();
 }
 
 function updateFilterBadge() {

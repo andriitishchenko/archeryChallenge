@@ -12,7 +12,7 @@ EventBus.on(EVENT_TYPES.WS_OPP_SCORE_DONE, ({ matchId }) => {
   const ms = STATE.activeMatches[matchId];
   if (!ms) return;
   if (STATE.currentMatchId === matchId) {
-    _setStatus(`${escHtml(ms.oppName)} submitted their score — calculating result…`);
+    _setStatus(`${ms.oppName} submitted their score — calculating result…`);
   }
   _fetchAndResolveMatch(matchId);
 });
@@ -23,7 +23,7 @@ EventBus.on(EVENT_TYPES.WS_OPP_SCORE_SUBMITTED, ({ matchId, opponent_name }) => 
   if (!ms || ms._oppSubmitNotified) return;
   ms._oppSubmitNotified = true;
   if (STATE.currentMatchId === matchId) {
-    _setStatus(`${escHtml(opponent_name || ms.oppName)} submitted their score — calculating result…`);
+    _setStatus(`${opponent_name || ms.oppName} submitted their score — calculating result…`);
   }
   _fetchAndResolveMatch(matchId);
 });
@@ -43,7 +43,7 @@ EventBus.on(EVENT_TYPES.WS_TIEBREAK_STARTED, ({ matchId: tbMatchId, parentMatchI
 
   if (STATE.currentMatchId !== matchId) {
     saveMatchState();
-    showToast(`${escHtml(ms.oppName || 'Opponent')} — sudden death started.`, 'info');
+    showToast(`${ms.oppName || 'Opponent'} — sudden death started.`, 'info');
     return;
   }
 
@@ -110,7 +110,7 @@ async function checkTotalComplete() {
       ms._tiebreakRequired  = true;
       ms._tiebreakMatchId   = result.tiebreak_match_id || ms._tiebreakMatchId;
       saveMatchState();
-      _setStatus(`Score submitted — waiting for ${escHtml(ms.oppName)}…`);
+      _setStatus(`Score submitted — waiting for ${ms.oppName}…`);
       return;
     }
 
@@ -138,7 +138,7 @@ async function checkTotalComplete() {
     return;
   }
 
-  _setStatus(`Score submitted (${myScore}). Waiting for ${escHtml(ms.oppName)}…`);
+  _setStatus(`Score submitted (${myScore}). Waiting for ${ms.oppName}…`);
   ms._totalMyScore = myScore;
   await _fetchAndResolveMatch(ms.id);
 }

@@ -44,7 +44,8 @@ export async function createApplication({
     realtime = new Realtime(server, db, c),
     limiter = new RateLimiter(c);
   app.disable("x-powered-by");
-  app.set("trust proxy", false);
+  // Zero hops ignores forwarding headers. A hosting proxy needs its exact hop count.
+  app.set("trust proxy", c.TRUST_PROXY_HOPS || false);
   app.use((req, res, next) => {
     res.set({
       "X-Content-Type-Options": "nosniff",
@@ -78,7 +79,7 @@ export async function createApplication({
     app[method](path, async (req, res, next) => {
       try {
         if (rate)
-          limiter.check(req.socket.remoteAddress, req.path === "/api/guest");
+          limiter.check(req.ip, req.path === "/api/guest");
         const events = [];
         // Keep reads and writes in the same serial transaction boundary.
         const result = await db.transaction(async (tx) => {
@@ -187,7 +188,7 @@ export async function createApplication({
   app.post("/api/auth/forgot-password", async (req, res, next) => {
     try {
       if (!c.PASSWORD_RESET_ENABLED) fail(503, "Password recovery is unavailable");
-      limiter.check(req.socket.remoteAddress);
+      limiter.check(req.ip);
       const body = parse(schemas.forgot, req.body);
       const reset = await db.transaction(async (tx) => {
         const user = await tx.get("SELECT * FROM users WHERE LOWER(email)=?", [
@@ -342,6 +343,8 @@ export async function createApplication({
         .toISOString()
         .replace("T", " ")
         .replace("Z", "");
+    if (body.match_type === "scheduled" && Date.parse(body.deadline.replace(" ", "T") + "Z") <= Date.now())
+      fail(400, "Deadline must be in the future");
     const ch = await d.newChallenge(user.id, {
         ...body,
         arrow_count: body.scoring === "total" ? body.arrow_count : null,
@@ -524,6 +527,8 @@ export async function createApplication({
           ? 400
           : error.type === "entity.too.large"
             ? 413
+            : error.status >= 400 && error.status < 500
+              ? error.status
             : req.path === "/health"
               ? 503
               : 500;

@@ -481,6 +481,7 @@ textarea { resize: none; }
   display: flex; align-items: center; justify-content: center;
 }
 .num-btn:active { background: var(--accent); color: #0d1117; transform: scale(0.96); }
+.num-btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
 .del-btn { background: rgba(242,96,96,0.12); border-color: rgba(242,96,96,0.2); color: var(--red); font-size: 14px; }
 .del-btn:active { background: var(--red); color: white; }
 
@@ -562,7 +563,7 @@ textarea { resize: none; }
   font-size: 13px; font-weight: 500;
   box-shadow: 0 4px 20px rgba(0,0,0,0.5);
   animation: toast-in 0.25s ease-out;
-  pointer-events: all;
+  pointer-events: none; /* A notice must not block the controls below it. */
   width: 100%; text-align: center;
 }
 .toast.success { border-color: rgba(62,207,142,0.5); color: var(--green); }

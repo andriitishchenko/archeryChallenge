@@ -189,7 +189,7 @@ const WS = (() => {
 
       case 'mm_matched':
         EventBus.emit(EVENT_TYPES.WS_MM_MATCHED, {
-          match_id: msg.match_id, opponent: msg.opponent,
+          match_id: msg.match_id, challenge_id: msg.challenge_id, opponent: msg.opponent,
           is_bot: msg.is_bot === true, scoring: msg.scoring,
           arrow_count: msg.arrow_count, distance: msg.distance });
         break;

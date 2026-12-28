@@ -244,11 +244,11 @@ test("expiry removes overdue challenges and sends public and private notificatio
         match_type: "scheduled",
         scoring: "sets",
         distance: "30m",
-        deadline: "2000-01-01T00:00:00Z",
+        deadline: "2099-01-01T00:00:00Z",
         is_private,
       },
     });
-  await expire(f.db, f.config, f.realtime);
+  await expire(f.db, f.config, f.realtime, Date.parse("2099-01-02T00:00:00Z"));
   assert.equal(
     (await f.request("/api/challenges/mine", { user: u })).length,
     0,

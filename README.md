@@ -86,6 +86,7 @@ Set values in `backend/.env` or the process environment. The process environment
 | `EMAIL_FROM` | `noreply@arrowmatch.local` | Sender; production requires a real domain |
 | `AUTH_RATE_LIMIT` / `AUTH_RATE_WINDOW` | `5` / `900` | Attempts per client IP and window in seconds |
 | `GUEST_RATE_LIMIT` | `20` | Guest creations per window |
+| `TRUST_PROXY_HOPS` | `0` | Number of trusted reverse proxies. Set `1` behind one hosting proxy. With `0`, all users behind a proxy share one rate limit. Do not set it without a proxy, because clients can then forge their IP address. |
 | `BOT_WAIT_SECONDS` | `8` | Delay before the local bot fallback |
 | `MATCHMAKING_TIMEOUT` | `30` | Retained compatibility value; no separate server timeout |
 | `EXPIRY_CHECK_INTERVAL_SECONDS` | `60` | Expiry-worker interval |
@@ -115,7 +116,7 @@ The [OpenAPI contract](backend/src/openapi.json) defines the request and respons
 
 Connect to `/ws/user?token=<access_token>`. Keep one connection per session. Client types are `ping`, `arrow`, `mm_find`, and `mm_cancel`. Arrow messages carry live previews; score submission uses HTTP. A null arrow value clears a preview. A full `arrows` snapshot supports recovery.
 
-Server events cover challenge changes, match scores and completion, sudden death, rematches, matchmaking, and disconnects. Human `mm_matched` responses include persisted match settings. Bot fallback uses `is_bot=true` and remains a local browser simulation. See [realtime rules](DOCS/backend-logic.md#websocket-and-matchmaking).
+Server events cover challenge changes, match scores and completion, sudden death, rematches, matchmaking, and disconnects. Human `mm_matched` responses include persisted match settings and `challenge_id`. Bot fallback uses `is_bot=true` and remains a local browser simulation. See [realtime rules](DOCS/backend-logic.md#websocket-and-matchmaking).
 
 `frontend/js/core/ws.js` maps socket messages to `EVENT_TYPES`. Frontend modules use `EventBus`. Server logs record socket actions and event types without tokens or payloads. Client API/socket logs redact sensitive values.
 

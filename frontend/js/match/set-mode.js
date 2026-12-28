@@ -57,10 +57,10 @@ EventBus.on(EVENT_TYPES.WS_OPP_SET_DONE, ({ matchId, set_number, set_total }) =>
     _scheduleSetResolutionRecovery(matchId);
   } else if (isActive) {
     const totalStr = set_total !== undefined ? ` (${set_total} pts)` : '';
-    _setStatus(`${escHtml(ms.oppName)} submitted set ${set_number || ''}${totalStr} — waiting for your arrows…`);
+    _setStatus(`${ms.oppName} submitted set ${set_number || ''}${totalStr} — waiting for your arrows…`);
     _setNumpadDisabled(false);
   } else {
-    showToast(`${escHtml(ms.oppName || 'Opponent')} submitted set ${set_number || ''}.`, 'info');
+    showToast(`${ms.oppName || 'Opponent'} submitted set ${set_number || ''}.`, 'info');
     _fetchAndResolveMatch(matchId);
   }
 });
@@ -92,12 +92,12 @@ EventBus.on(EVENT_TYPES.WS_SET_RESOLVED, ({ matchId, set_number, scores, winner_
     const youWon  = winner_id === myId;
     const oppWon  = winner_id && winner_id !== myId;
     const label   = youWon ? 'You win this set!'
-                  : oppWon ? `${escHtml(ms.oppName)} wins this set`
+                  : oppWon ? `${ms.oppName} wins this set`
                   :           'Set drawn — 1 pt each';
     const youFirst = next_first === myId;
     const nextMsg  = youFirst
       ? 'You shoot first next set.'
-      : `${escHtml(ms.oppName)} shoots first next set.`;
+      : `${ms.oppName} shoots first next set.`;
     _setStatus(`Set ${set_number}: ${myData.total}–${oppData.total} — ${label}  [${myData.pts}:${oppData.pts}]  ${nextMsg}`);
     // Brief pause so player reads the result before cells reset
     setTimeout(() => _nextSet(set_number, matchId), 1500);
@@ -124,7 +124,7 @@ EventBus.on(EVENT_TYPES.WS_SET_TIEBREAK_STARTED, ({ matchId, scores, next_first 
   if (STATE.currentMatchId === matchId) {
     _startTiebreak();
   } else {
-    showToast(`${escHtml(ms.oppName || 'Opponent')} — sudden death started.`, 'info');
+    showToast(`${ms.oppName || 'Opponent'} — sudden death started.`, 'info');
   }
   // The event is a fast notification, while /status is authoritative. A
   // client can receive this event after a stale local set score was rendered;
@@ -151,9 +151,9 @@ EventBus.on(EVENT_TYPES.WS_OPP_TIEBREAK_DONE, ({ matchId }) => {
   }
   if (isActive) {
     _setNumpadDisabled(false);
-    _setStatus(`${escHtml(ms.oppName)} already shot — shoot your arrow!`);
+    _setStatus(`${ms.oppName} already shot — shoot your arrow!`);
   } else {
-    showToast(`${escHtml(ms.oppName || 'Opponent')} shot a sudden-death arrow.`, 'info');
+    showToast(`${ms.oppName || 'Opponent'} shot a sudden-death arrow.`, 'info');
   }
 });
 
@@ -196,7 +196,7 @@ async function resolveSet() {
       set_number: setNumber, arrows: myArrows,
     });
     ms._setSubmitting = false;
-    if (!result) throw new Error('Could not connect. Try again.');
+    if (!result) throw Object.assign(new Error('Could not connect. Try again.'), { status: 0 });
     if (STATE.activeMatches[ms.id] !== ms || ms.complete) return;
     _applySetResult(result, ms.id);
   } catch (e) {
@@ -209,15 +209,10 @@ async function resolveSet() {
       _setStatus('This match is no longer available.');
       return;
     }
-    if (e?.status === 422) {
-      ms._setSubmitting = false;
-      await _fetchAndResolveMatch(ms.id);
-      return;
-    }
-    showToast('Network error — retrying…', 'error');
-    ms._setSubmitting = false;
-    _setNumpadDisabled(false);
-    _setStatus('');
+    if (e?.status === 0) { _retrySubmissionLater(ms); return; }
+    ms._inputRejected = true;
+    if (e?.status !== 422) showToast(e.message || 'Could not submit set', 'error');
+    await _fetchAndResolveMatch(ms.id);
   }
 }
 
@@ -310,7 +305,7 @@ function _applySetResult(result, targetMatchId) {
   } else if (result.tiebreak_required) {
     ms._tiebreak = true;
     saveMatchState();
-    showToast(`${escHtml(oppName)} — sudden death started.`, 'info');
+    showToast(`${oppName} — sudden death started.`, 'info');
   }
   saveMatchState();
 }
@@ -333,7 +328,7 @@ function _nextSet(prevSetNumber, matchId = STATE.currentMatchId) {
     const youFirst = ms.firstToAct === STATE.userId;
     _setStatus(youFirst
       ? `Set ${ms.currentSet}: you shoot first. [${ms.setMyScore}:${ms.setOppScore}]`
-      : `Set ${ms.currentSet}: ${escHtml(ms.oppName)} shoots first. [${ms.setMyScore}:${ms.setOppScore}]`);
+      : `Set ${ms.currentSet}: ${ms.oppName} shoots first. [${ms.setMyScore}:${ms.setOppScore}]`);
   } else {
     _setStatus('');
   }
@@ -393,7 +388,7 @@ async function resolveTiebreak() {
     const result = await api('POST', `/api/matches/${ms.id}/set`, {
       set_number: 0, arrows: [myArrow],
     });
-    if (!result) throw new Error('Could not connect. Try again.');
+    if (!result) throw Object.assign(new Error('Could not connect. Try again.'), { status: 0 });
     if (STATE.activeMatches[ms.id] !== ms || ms.complete) return;
     if (!result.both_submitted) {
       if (STATE.currentMatchId === ms.id) _setStatus(`Tiebreak: waiting for ${ms.oppName}…`);
@@ -429,14 +424,9 @@ async function resolveTiebreak() {
       _setStatus('This match is no longer available.');
       return;
     }
-    if (e?.status === 422) {
-      ms._tiebreakSubmitting = false;
-      await _fetchAndResolveMatch(ms.id);
-      return;
-    }
-    showToast('Network error on tiebreak', 'error');
-    ms._tiebreakSubmitting = false;
-    _setNumpadDisabled(false);
-    _setStatus('');
+    if (e?.status === 0) { _retrySubmissionLater(ms); return; }
+    ms._inputRejected = true;
+    if (e?.status !== 422) showToast(e.message || 'Could not submit tiebreak', 'error');
+    await _fetchAndResolveMatch(ms.id);
   }
 }

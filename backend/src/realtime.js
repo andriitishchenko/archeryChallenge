@@ -3,6 +3,7 @@ import { randomUUID, randomInt } from "node:crypto";
 import { tokenUser, acceptsToken } from "./security.js";
 import { validArrow, sanitizeFilters } from "./validation.js";
 import { Domain } from "./domain.js";
+const TRANSIENT_TYPES = new Set(["opp_arrow", "opponent_disconnected"]);
 export class Realtime {
   constructor(server, db, c) {
     this.db = db;
@@ -43,7 +44,17 @@ export class Realtime {
   }
   notify(uid, event) {
     if (this.send(this.sockets.get(uid), event, uid)) return;
-    const messages = this.pending.get(uid) || [];
+    let messages = this.pending.get(uid) || [];
+    // Only the newest transient notice per match has a use after reconnect.
+    // Keep queue space for results and match changes.
+    if (event.type === "opponent_disconnected" || (event.type === "opp_arrow" && event.arrows))
+      messages = messages.filter(
+        (e) => e.type !== event.type || e.match_id !== event.match_id,
+      );
+    if (messages.length >= 50 && !TRANSIENT_TYPES.has(event.type)) {
+      const oldest = messages.findIndex((e) => TRANSIENT_TYPES.has(e.type));
+      if (oldest >= 0) messages.splice(oldest, 1);
+    }
     if (messages.length < 50) messages.push(event);
     if (!this.pending.has(uid) && this.pending.size >= 10000)
       this.pending.delete(this.pending.keys().next().value);
@@ -176,9 +187,10 @@ export class Realtime {
       this.send(ws, { type: "mm_cancelled" }, uid);
     }
     if (msg.type === "mm_find") {
-      const profile = await this.db.transaction((tx) =>
-        new Domain(tx).profile(uid),
-      );
+      const { profile, full } = await this.db.transaction(async (tx) => {
+        const d = new Domain(tx);
+        return { profile: await d.profile(uid), full: await d.atCapacity(uid) };
+      });
       if (this.sockets.get(uid) !== ws) return;
       const filters = sanitizeFilters(msg.filters ?? {});
       if (!profile || !filters) {
@@ -195,7 +207,7 @@ export class Realtime {
         return;
       }
       this.leave(uid);
-      this.queue.set(uid, { ws, profile, filters });
+      this.queue.set(uid, { ws, profile, filters, full });
       this.send(
         ws,
         { type: "mm_status", message: "Searching for opponent…" },
@@ -204,6 +216,9 @@ export class Realtime {
       for (const [otherId, other] of this.queue) {
         if (
           otherId === uid ||
+          // A user at the match limit gets the local bot and cannot cancel another search.
+          full ||
+          other.full ||
           !compatible(filters, other.profile) ||
           !compatible(other.filters, profile)
         )
@@ -232,6 +247,7 @@ export class Realtime {
           const payload = {
             type: "mm_matched",
             match_id: match.id,
+            challenge_id: match.challenge_id,
             scoring: match.challenge.scoring,
             arrow_count: match.challenge.arrow_count,
             distance: match.challenge.distance,

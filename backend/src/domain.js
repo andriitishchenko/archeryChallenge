@@ -75,13 +75,16 @@ export class Domain {
       }),
     );
   }
+  async atCapacity(uid, exclude = "") {
+    const row = await this.db.get(
+      "SELECT COUNT(DISTINCT m.id) AS count FROM matches m JOIN match_participants p ON p.match_id=m.id WHERE p.user_id=? AND m.status!='complete' AND m.parent_match_id IS NULL AND m.id!=?",
+      [uid, exclude],
+    );
+    return Number(row.count) >= 10;
+  }
   async capacity(ids, exclude = "") {
     for (const uid of new Set(ids)) {
-      const row = await this.db.get(
-        "SELECT COUNT(DISTINCT m.id) AS count FROM matches m JOIN match_participants p ON p.match_id=m.id WHERE p.user_id=? AND m.status!='complete' AND m.parent_match_id IS NULL AND m.id!=?",
-        [uid, exclude],
-      );
-      if (Number(row.count) >= 10)
+      if (await this.atCapacity(uid, exclude))
         fail(409, "Active match limit reached: maximum 10 matches per user");
     }
   }

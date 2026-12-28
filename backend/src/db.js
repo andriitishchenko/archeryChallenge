@@ -71,6 +71,10 @@ export async function openDatabase(url) {
     );
   } else if (/^postgres(ql)?:/.test(url)) {
     pool = new pg.Pool({ connectionString: url });
+    // An idle connection can be closed by the server. Without a listener that stops the process.
+    pool.on("error", (error) =>
+      console.error(`Database idle connection failed: ${error.code || error.constructor.name}`),
+    );
     pg.types.setTypeParser(1114, (value) => value.replace(" ", "T"));
   } else throw new Error("Unsupported DATABASE_URL");
   const query = async (sql, params = [], client = pool) => {
@@ -123,6 +127,11 @@ export async function openDatabase(url) {
     const work = tail.then(async () => {
       const client = pool ? await pool.connect() : undefined;
       const tx = make(client);
+      let broken = false;
+      const onError = () => {
+        broken = true;
+      };
+      client?.on("error", onError);
       try {
         await query(sqlite ? "BEGIN IMMEDIATE" : "BEGIN", [], client);
         const result = await fn(tx);
@@ -132,7 +141,8 @@ export async function openDatabase(url) {
         await query("ROLLBACK", [], client).catch(() => {});
         throw error;
       } finally {
-        client?.release();
+        client?.off("error", onError);
+        client?.release(broken);
       }
     });
     tail = work.catch(() => {});

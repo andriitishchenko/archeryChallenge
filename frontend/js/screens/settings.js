@@ -5,6 +5,9 @@
 // =============================================
 
 function refreshSettings() {
+  // Account data exists before the first profile is saved.
+  document.getElementById('display-user-id').textContent = STATE.userId || '—';
+  updateSettingsAccountSection();
   if (!STATE.profile) return;
   const p = STATE.profile;
   if (p.name)   document.getElementById('s-name').value = p.name;
@@ -25,8 +28,6 @@ function refreshSettings() {
     });
   }
   if (p.country) document.getElementById('s-country').value = p.country;
-  document.getElementById('display-user-id').textContent = STATE.userId || '—';
-  updateSettingsAccountSection();
 }
 
 function updateSettingsAccountSection() {

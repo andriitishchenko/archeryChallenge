@@ -74,6 +74,9 @@ export function loadConfig(env = process.env) {
     if (!Number.isInteger(c[key]) || c[key] < 1)
       throw new Error(`${key} must be a positive integer`);
   }
+  c.TRUST_PROXY_HOPS = Number(env.TRUST_PROXY_HOPS ?? 0);
+  if (!Number.isInteger(c.TRUST_PROXY_HOPS) || c.TRUST_PROXY_HOPS < 0)
+    throw new Error("TRUST_PROXY_HOPS must be a non-negative integer");
   c.CORS_ORIGINS = (
     env.CORS_ORIGINS ??
     (c.APP_ENV === "production"

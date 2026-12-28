@@ -39,7 +39,7 @@ function loadAuthScreen({ accessToken = null, userId = 'local-only' } = {}) {
   };
   vm.createContext(context);
   vm.runInContext(authSource, context);
-  return { context, calls, stored };
+  return { context, calls, stored, fields };
 }
 
 test('guest registration sends the matching user ID with authenticated API defaults', async () => {
@@ -64,4 +64,14 @@ test('account creation without a server guest omits the local-only ID and stores
   assert.equal(calls[0][3], undefined);
   assert.equal(context.STATE.userId, 'server-user');
   assert.equal(stored.get('arrowmatch_userid'), 'server-user');
+});
+
+test('a successful registration clears the password field', async () => {
+  const { context, fields } = loadAuthScreen();
+
+  await context.handleRegister();
+  await context.handleCreateAccount();
+
+  assert.equal(fields['reg-password'].value, '');
+  assert.equal(fields['acc-password'].value, '');
 });

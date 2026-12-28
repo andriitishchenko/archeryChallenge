@@ -40,6 +40,7 @@ async function handleLogin() {
     const data = await api('POST', '/api/auth/login',
       { email, password: pass }, { skipAuth: true });
     if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
+    document.getElementById('login-password').value = '';
     if (typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user   = { isGuest: data.is_guest, email };
@@ -79,6 +80,7 @@ async function handleRegister() {
     const data = await api('POST', '/api/auth/register',
       { email, password: pass, existing_user_id: existingUserId });
     if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
+    document.getElementById('reg-password').value = '';
     if (STATE.userId !== data.user_id && typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user   = { isGuest: false, email };
@@ -107,6 +109,7 @@ async function handleCreateAccount() {
     const data = await api('POST', '/api/auth/register',
       { email, password: pass, existing_user_id: existingUserId });
     if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
+    document.getElementById('acc-password').value = '';
     if (STATE.userId !== data.user_id && typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user = { isGuest: false, email };
@@ -131,6 +134,10 @@ function _showEntryForm(formId) {
   ENTRY_FORM_IDS.forEach((id) => {
     document.getElementById(id)?.classList.toggle('hidden', id !== formId);
   });
+}
+
+function showSignIn() {
+  _showEntryForm('entry-form-login');
 }
 
 function showForgotPassword() {

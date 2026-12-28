@@ -14,6 +14,6 @@ This index links to current [behavior records](DOCS/behavior/README.md). Planned
 | Non-target disciplines | Partial | Enum values exist, but only `target` supports play; other joins fail with HTTP 501. |
 | Account deletion/reset | Planned | Requirement in [app_spec.txt](app_spec.txt); no route or UI flow. |
 | Older or structurally different database adoption | Partial | Matching version-5 schemas can be upgraded to version 6; other legacy schemas require an explicit migration. See [decisions](DOCS/decisions/architecture.md). |
-| Automated regression coverage | Partial | Server HTTP/WebSocket flows and database guards are covered. Full browser/device coverage remains incomplete. See [test map](DOCS/backend-tests.md). |
+| Automated regression coverage | Partial | Server HTTP/WebSocket flows and database guards are covered. Client state rules have unit tests. Full browser/device coverage remains incomplete. See [test map](DOCS/backend-tests.md). |
 
 Implementation status does not imply that every browser or deployment configuration has been tested. Check each component's remaining limits before changing its behavior.

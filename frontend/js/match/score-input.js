@@ -43,6 +43,33 @@ function _scheduleScoreSubmission(callback) {
   }, 600);
 }
 
+// Send a complete series again after a reload, a match switch, or a lost connection.
+// A series that the server rejected needs new input first.
+EventBus.on(EVENT_TYPES.APP_MATCH_INPUT_READY, ({ matchId }) => {
+  const ms = STATE.matchState;
+  if (ms?.id === matchId && !ms._inputRejected) _submitFilledInput(ms);
+});
+
+function _submitFilledInput(ms) {
+  if (_pendingScoreSubmitTimer || STATE.matchState !== ms || STATE.currentScene !== 'challenge') return;
+  if (_inputLocked(ms) || !arrowValues.length || !arrowValues.every(v => v != null)) return;
+  _scheduleScoreSubmission(() => {
+    // A match switch cancels the pending submission; this identity guard
+    // also protects against a stale callback during a rapid navigation.
+    if (STATE.matchState !== ms) return;
+    if (ms.scoring !== 'sets') checkTotalComplete();
+    else if (ms._tiebreak)     resolveTiebreak();
+    else                       resolveSet();
+  });
+}
+
+// Keep the input and try again while the server cannot be reached.
+function _retrySubmissionLater(ms) {
+  _setNumpadDisabled(false);
+  _setStatus('No connection. Your arrows are saved. Trying again…');
+  setTimeout(() => _submitFilledInput(ms), 3000);
+}
+
 EventBus.on(EVENT_TYPES.APP_MATCH_STARTED, ({ matchState, restored, background }) => {
   if (!background) _cancelPendingScoreSubmission();
   // On a page reload, wait for the authoritative status response before
@@ -285,7 +312,8 @@ function renderMatchScene() {
 
   const forfeitBtn = document.getElementById('forfeit-btn');
   if (forfeitBtn) {
-    forfeitBtn.classList.toggle('hidden', ms.complete || false);
+    // A challenge without an opponent has no match to forfeit. Delete it in Mine.
+    forfeitBtn.classList.toggle('hidden', ms.complete || (!ms.isBot && ms.id === ms.challengeId));
     forfeitBtn.textContent = '✕ Forfeit';
     forfeitBtn.disabled    = false;
     forfeitBtn.style.background = '';
@@ -417,6 +445,7 @@ function refreshSetScore() {
 
 function numInput(val) {
   if (_inputLocked(STATE.matchState)) return;
+  STATE.matchState._inputRejected = false;
   if (STATE.matchState?.scoring === 'sets') numInputSet(val);
   else                                      numInputTotal(val);
   saveMatchState();
@@ -439,12 +468,11 @@ function numInputTotal(val) {
     const shadow = botShadowShoot(ms, prevIdx, val, count);
     _showOpponentArrowIndicator(ms.oppName, shadow);
   }
-  if (arrowValues.slice(0, count).every(v => v !== null)) {
-    // Leave a short correction window after the final tap. This matters on
-    // touch devices where an accidental tap otherwise submits immediately
-    // and disables DEL before the player can correct it.
-    _scheduleScoreSubmission(() => { if (STATE.matchState === ms) checkTotalComplete(); });
-  }
+  // Leave a short correction window after the final tap. This matters on
+  // touch devices where an accidental tap otherwise submits immediately
+  // and disables DEL before the player can correct it.
+  _cancelPendingScoreSubmission();
+  _submitFilledInput(ms);
 }
 
 function numInputSet(val) {
@@ -464,15 +492,8 @@ function numInputSet(val) {
     if (ms._tiebreak) _showOpponentArrowIndicator(ms.oppName, shadow);
     else              _showOppSetLive(ms.oppName, shadow);
   }
-  if (arrowValues.length > 0 && arrowValues.every(v => v !== null)) {
-    _scheduleScoreSubmission(() => {
-      // A match switch cancels the pending submission; this identity guard
-      // also protects against a stale callback during a rapid navigation.
-      if (STATE.matchState !== ms) return;
-      if (ms._tiebreak) resolveTiebreak();
-      else              resolveSet();
-    });
-  }
+  _cancelPendingScoreSubmission();
+  _submitFilledInput(ms);
 }
 
 function numDel() {
@@ -556,6 +577,8 @@ async function _submitScoreToServer(arrows) {
       _setStatus('This match is no longer available.');
       return null;
     }
+    if (e?.status === 0) { ms._totalSubmitting = false; _retrySubmissionLater(ms); return null; }
+    ms._inputRejected = true;
     showToast(e.message || 'Could not submit score — try again', 'error');
     _setNumpadDisabled(false);
     _setStatus('');
@@ -628,7 +651,7 @@ function _showOppSetArrows(oppTotal, arrows) {
  * Static — stays until _nextSet() clears it.
  */
 function _showOppSetLive(oppName, setArrows, matchState = STATE.matchState) {
-  const slots  = [0, 1, 2].map(i => setArrows[i] != null ? setArrows[i] : '–');
+  const slots  = (matchState?._tiebreak ? [0] : [0, 1, 2]).map(i => setArrows[i] != null ? setArrows[i] : '–');
   const filled = setArrows.filter(v => v != null);
   const total  = filled.reduce((a, b) => a + b, 0);
   const totalStr = filled.length > 0 ? `: ${total}` : '';

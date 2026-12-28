@@ -84,12 +84,17 @@ function _registerNavigationSubscriptions() {
     WS.connect();
   });
 
+  // The server keeps one live connection per user and does not reconnect the old one.
+  EventBus.on(EVENT_TYPES.WS_DISCONNECTED, ({ code }) => {
+    if (code === 4000) showToast('ArrowMatch was opened in another tab or device. Reload to get live updates here.', 'info');
+  });
+
   EventBus.on(EVENT_TYPES.WS_OPP_SCORE_SUBMITTED, ({ matchId, opponent_name }) => {
     const ms = STATE.activeMatches[matchId];
     if (!ms) return;
     if (STATE.currentMatchId !== matchId && !ms._bgNotified) {
       ms._bgNotified = true;
-      showToast(`${escHtml(opponent_name || ms.oppName || 'Opponent')} submitted their score!`, 'info');
+      showToast(`${opponent_name || ms.oppName || 'Opponent'} submitted their score!`, 'info');
       _updateResumeTab();
     }
   });
@@ -97,8 +102,8 @@ function _registerNavigationSubscriptions() {
   EventBus.on(EVENT_TYPES.WS_OPPONENT_FORFEITED, ({ matchId, opponent_name }) => {
     const ms = STATE.activeMatches[matchId];
     if (!ms) return;
-    if (STATE.currentMatchId !== matchId) {
-      showToast(`${escHtml(opponent_name || 'Opponent')} forfeited — you win!`, 'success');
+    if (STATE.currentMatchId !== matchId || STATE.currentScene !== 'challenge') {
+      showToast(`${opponent_name || 'Opponent'} forfeited — you win!`, 'success');
       _updateResumeTab();
     }
   });
@@ -111,7 +116,7 @@ function _registerNavigationSubscriptions() {
     // overlay is not visible while the user is on another screen.
     if (wasDisplayed || !matchState) return;
 
-    const opponent = escHtml(matchState.oppName || 'Opponent');
+    const opponent = matchState.oppName || 'Opponent';
     const score    = `${myScore}–${oppScore}`;
     const outcome  = result === 'win' || result === 'loss' || result === 'draw'
       ? result : myScore > oppScore ? 'win' : myScore < oppScore ? 'loss' : 'draw';
@@ -128,17 +133,10 @@ function _registerNavigationSubscriptions() {
   EventBus.on(EVENT_TYPES.WS_CHALLENGE_EXPIRED, ({ matchId, challengeId, you_lost, reason }) => {
     showToast(reason || (you_lost ? 'Time expired — you lost.' : 'Your opponent timed out — you win!'),
       you_lost ? 'error' : 'info');
-    if (matchId && STATE.activeMatches[matchId]) {
-      delete STATE.activeMatches[matchId];
-      if (STATE.currentMatchId === matchId) {
-        const remaining      = Object.keys(STATE.activeMatches);
-        STATE.currentMatchId = remaining.length ? remaining[remaining.length - 1] : null;
-      }
-      _updateResumeTab();
-      EventBus.emit(EVENT_TYPES.APP_ACTIVE_MATCHES_CHANGED, {
-        activeMatches: STATE.activeMatches, currentMatchId: STATE.currentMatchId,
-      });
-    }
+    // The server stored the result before this event. Load it so the open match
+    // shows its completion card instead of a dead input screen.
+    if (matchId && STATE.activeMatches[matchId]) _fetchAndResolveMatch(matchId);
+    if (challengeId) _closeWaitingChallenge(challengeId);
     if (STATE.currentScene === 'my-challenges') refreshMyChallenges();
   });
 }
@@ -295,11 +293,8 @@ async function restoreSession() {
     showUI();
     EventBus.emit(EVENT_TYPES.APP_SESSION_READY, { userId: STATE.userId });
 
-    if (challengeCode) {
-      handleChallengeLink(challengeCode);
-    } else {
-      await restoreActiveMatchesFromServer();
-    }
+    await restoreActiveMatchesFromServer();
+    if (challengeCode) await handleChallengeLink(challengeCode);
   } else {
     showScene('entry');
   }

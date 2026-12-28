@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixture, series } from "./helpers.js";
+import { fixture, series, socket } from "./helpers.js";
 import { Domain } from "../src/domain.js";
 
 async function tiedTotal(f, m) {
@@ -355,4 +355,68 @@ test("password reset revokes old access/refresh tokens and socket while legacy s
   await f.request("/api/auth/me", { user: fresh });
   const connected = await socket(f, fresh);
   connected.close();
+});
+
+test("rate limits use the client address only behind a configured proxy", async (t) => {
+  const guest = (f, ip, status) =>
+    f.request("/api/guest", { method: "POST", status, headers: { "X-Forwarded-For": ip } });
+  const proxied = await fixture(t, { GUEST_RATE_LIMIT: "1", TRUST_PROXY_HOPS: "1" });
+  await guest(proxied, "192.0.2.1", 200);
+  await guest(proxied, "192.0.2.2", 200);
+  await guest(proxied, "192.0.2.1", 429);
+  // A client value before the proxy value cannot select another bucket.
+  await guest(proxied, "203.0.113.9, 192.0.2.1", 429);
+  const direct = await fixture(t, { GUEST_RATE_LIMIT: "1" });
+  await guest(direct, "192.0.2.1", 200);
+  await guest(direct, "192.0.2.2", 429);
+});
+
+test("previews and disconnect notices cannot displace offline results", async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 72; i++)
+    f.realtime.notify("u", { type: "opp_arrow", match_id: "m", arrow_index: i, value: 9, arrows: [i] });
+  for (let i = 0; i < 72; i++) f.realtime.notify("u", { type: "opponent_disconnected", match_id: "m" });
+  assert.equal(f.realtime.pending.get("u").length, 2);
+  assert.deepEqual(f.realtime.pending.get("u")[0].arrows, [71]);
+  for (let i = 0; i < 72; i++) f.realtime.notify("v", { type: "opp_arrow", match_id: "m", arrow_index: i, value: 9 });
+  f.realtime.notify("v", { type: "match_complete", match_id: "m" });
+  const queue = f.realtime.pending.get("v");
+  assert.equal(queue.length, 50);
+  assert.equal(queue.at(-1).type, "match_complete");
+});
+
+test("a searcher at the match limit does not cancel another user's search", async (t) => {
+  const f = await fixture(t),
+    full = await f.guest("Full"),
+    free = await f.guest("Free"),
+    late = await f.guest("Late");
+  for (let i = 0; i < 10; i++) await f.match("total", { first: full, second: await f.guest() });
+  const a = await socket(f, free),
+    b = await socket(f, full),
+    c = await socket(f, late);
+  a.send({ type: "mm_find", filters: {} });
+  await a.next("mm_status");
+  b.send({ type: "mm_find", filters: {} });
+  await b.next("mm_status");
+  c.send({ type: "mm_find", filters: {} });
+  const [first, second] = await Promise.all([a.next("mm_matched"), c.next("mm_matched")]);
+  assert.equal(first.is_bot, false);
+  assert.equal(first.match_id, second.match_id);
+  assert.equal((await b.next("mm_matched")).is_bot, true);
+  for (const s of [a, b, c]) assert.equal(s.messages.some((m) => m.type === "mm_error"), false);
+});
+
+test("scheduled deadlines must be in the future and malformed paths are client errors", async (t) => {
+  const f = await fixture(t),
+    u = await f.guest();
+  const create = (deadline, status) =>
+    f.request("/api/challenges", {
+      method: "POST",
+      user: u,
+      status,
+      body: { match_type: "scheduled", scoring: "sets", distance: "18m", deadline },
+    });
+  await create(new Date(Date.now() - 1000).toISOString(), 400);
+  await create(new Date(Date.now() + 60000).toISOString(), 200);
+  await f.request("/api/challenges/%E0", { status: 400 });
 });
