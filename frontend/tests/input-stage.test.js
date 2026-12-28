@@ -130,6 +130,27 @@ test('a repeated shoot-off start event keeps an arrow of the same round', () => 
   assert.deepEqual(plain(ms.setArrowValues), [9]);
 });
 
+for (const scoring of ['total', 'sets']) {
+  test(`a start event opens the shoot-off after an early dashboard refresh (${scoring})`, () => {
+    const h = game();
+    const ms = h.match('one', scoring);
+    ms.currentSet = 5;
+    ms._inputStage = scoring === 'sets' ? 'set-5' : 'series';
+    h.context.renderMatchScene();
+    h.run('arrowValues = [9, 9, 8]');
+    ms.setArrowValues = [9, 9, 8];
+    // The dashboard can report the shoot-off before the event arrives.
+    ms._tiebreak = scoring === 'sets';
+    ms._tiebreakRequired = scoring === 'total';
+    const [event, payload] = scoring === 'sets'
+      ? [h.types.WS_SET_TIEBREAK_STARTED, { matchId: 'one' }]
+      : [h.types.WS_TIEBREAK_STARTED, { matchId: 'child', parentMatchId: 'one' }];
+    h.bus.emit(event, { ...payload, tiebreak_round: 1 });
+    assert.equal(ms._inputStage, 'shoot-off-1');
+    assert.deepEqual(plain(h.run('arrowValues')), [null]);
+  });
+}
+
 test('a late waiting response does not return a total shoot-off to the previous round', async () => {
   const h = game();
   const ms = h.match('one', 'total');

@@ -36,7 +36,10 @@ EventBus.on(EVENT_TYPES.WS_TIEBREAK_STARTED, ({ matchId: tbMatchId, parentMatchI
 
   const round = tiebreak_round ?? 1;
   // The submission response or a status refresh can open this round first.
-  if (ms._tiebreakRequired && tiebreak_round != null && round <= (ms._tiebreakRound ?? 1)) return;
+  // A dashboard refresh sets only the flag, so the input stage must match too.
+  const currentRound = ms._tiebreakRound ?? 1;
+  if (ms._tiebreakRequired && tiebreak_round != null
+    && (round < currentRound || (round === currentRound && ms._inputStage === _inputStage(ms)))) return;
 
   ms._totalSubmitting   = false;
   ms._oppSubmitNotified = false;

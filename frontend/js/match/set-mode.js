@@ -118,7 +118,8 @@ EventBus.on(EVENT_TYPES.WS_SET_TIEBREAK_STARTED, ({ matchId, scores, next_first,
   const round = tiebreak_round ?? currentRound;
   if (ms._tiebreak && round < currentRound) return;
   // The submission response or a status refresh can open this round first.
-  const alreadyOpen = ms._tiebreak && tiebreak_round === currentRound;
+  // A dashboard refresh sets only the flag, so the input stage must match too.
+  const alreadyOpen = ms._tiebreak && tiebreak_round === currentRound && ms._inputStage === _inputStage(ms);
   if (!alreadyOpen) {
     ms._tiebreak = true;
     ms._tiebreakRound = round;
@@ -292,7 +293,7 @@ function _applySetResult(result, targetMatchId) {
   ms.currentSet      = setNumber + 1;
   if (result.next_first_to_act) ms.firstToAct = result.next_first_to_act;
   // The start event can open the shoot-off before this response.
-  const alreadyOpen = ms._tiebreak === true;
+  const alreadyOpen = ms._tiebreak === true && ms._inputStage === _inputStage(ms);
   if (result.tiebreak_required) {
     ms._tiebreak = true;
     ms._tiebreakRound = result.tiebreak_round ?? ms._tiebreakRound ?? 1;
