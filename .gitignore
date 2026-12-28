@@ -214,3 +214,9 @@ node_modules/
 *.db-wal
 *.db-shm
 *.db-journal
+
+# Local documentation (not in git)
+/DOCS/
+
+# Agent settings (local; files already tracked stay tracked)
+.claude/
