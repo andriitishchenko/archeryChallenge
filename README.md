@@ -6,7 +6,7 @@ ArrowMatch is a mobile-first archery challenge application. Players can use gues
 
 - [Agent rules](AGENTS.md) and [coding conventions](CLAUDE.md)
 - [Current architecture](DOCS/architecture.md) and [architecture decisions](DOCS/decisions/architecture.md)
-- [Detailed backend rules](DOCS/backend-logic.md), [test map](DOCS/backend-tests.md), and [review invariants](DOCS/review-invariants.md)
+- [Detailed backend rules](DOCS/backend-logic.md) and [test map](DOCS/backend-tests.md)
 - [Component behavior records](DOCS/behavior/README.md) and [status index](FUNCTIONAL_NOTES.md)
 - [Planned product requirements](app_spec.txt)
 
