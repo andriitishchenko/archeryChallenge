@@ -5,10 +5,12 @@ ArrowMatch is a mobile-first archery challenge application. Players can use gues
 ## Documentation
 
 - [Agent rules](AGENTS.md) and [coding conventions](CLAUDE.md)
-- [Current architecture](DOCS/architecture.md) and [architecture decisions](DOCS/decisions/architecture.md)
-- [Detailed backend rules](DOCS/backend-logic.md) and [test map](DOCS/backend-tests.md)
-- [Component behavior records](DOCS/behavior/README.md) and [status index](FUNCTIONAL_NOTES.md)
+- Current architecture (`DOCS/architecture.md`) and architecture decisions (`DOCS/decisions/architecture.md`)
+- Detailed backend rules (`DOCS/backend-logic.md`) and test map (`DOCS/backend-tests.md`)
+- Component behavior records (`DOCS/behavior/README.md`) and [status index](FUNCTIONAL_NOTES.md)
 - [Planned product requirements](app_spec.txt)
+
+`DOCS/` is a local folder. It is not in the Git repository, so a new clone does not contain these files.
 
 Source code and configuration define the current behavior. `app_spec.txt` includes planned scope. Check the component record before changing a feature.
 
@@ -51,7 +53,7 @@ npm start
 
 For server deployment, run `./start_server.sh`. It uses the repository location by default. `APP_DIR` can select another backend directory. Server packages use shared storage at `${NODE_MODULES_ROOT:-$HOME/node_modules}`; `backend/node_modules` is a symbolic link. Existing shared package versions are kept. Direct version conflicts stop installation. Before the first server start, `backend/node_modules` must be absent or a symbolic link. Local development and container installation remain separate. `IP` and `PORT` select the listener address and port. Defaults are `0.0.0.0` and `8000`. The script sets `NODE_ENV=production` when `NODE_ENV` is absent. `APP_ENV` has priority. Use one server process.
 
-Production server access and release preparation are in [deployment](DOCS/deployment.md).
+Production server access and release preparation are in deployment (`DOCS/deployment.md`).
 
 Build the container from the repository root:
 
@@ -95,7 +97,7 @@ Set values in `backend/.env` or the process environment. The process environment
 
 Production requires PostgreSQL with one secure `sslmode` value: `require`, `verify-ca`, or `verify-full`. It also requires a strong secret, `DEBUG=false`, and an HTTPS application URL. With password recovery enabled, SMTP with TLS and a real sender address are required. Without SMTP, set `PASSWORD_RESET_ENABLED=false`. Both password recovery routes then return HTTP 503 without changing reset tokens. Cross-origin deployments require explicit HTTPS origins. A same-origin deployment can leave CORS empty. Invalid production settings stop startup.
 
-The migration creates schema version 7 or verifies and upgrades a matching version-5 or version-6 database. It preserves existing row values, enum values, and password hashes. Existing tokens remain valid until password recovery changes the credential version. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See [database constraints](DOCS/decisions/architecture.md).
+The migration creates schema version 7 or verifies and upgrades a matching version-5 or version-6 database. It preserves existing row values, enum values, and password hashes. Existing tokens remain valid until password recovery changes the credential version. Unknown versions or schema differences stop migration without deleting data. The Node.js revision is stored in `node_migrations`. See database constraints (`DOCS/decisions/architecture.md`).
 
 ## HTTP API
 
@@ -110,13 +112,13 @@ Protected requests use `Authorization: Bearer <access_token>`.
 | Rematches | `POST /api/matches/{id}/rematch`, `/rematch/accept`, `/rematch/decline`, `/rematch/cancel` |
 | Statistics | `GET /api/history`, `/api/ranking`, `/api/ranking/me`, `/api/achievements`, `/api/my-challenges` |
 
-The [OpenAPI contract](backend/src/openapi.json) defines the request and response fields. Runtime request validation is in `backend/src/validation.js`. The [backend rule reference](DOCS/backend-logic.md) defines state transitions, guards, side effects, recovery, scoring, and rating calculations.
+The [OpenAPI contract](backend/src/openapi.json) defines the request and response fields. Runtime request validation is in `backend/src/validation.js`. The backend rule reference (`DOCS/backend-logic.md`) defines state transitions, guards, side effects, recovery, scoring, and rating calculations.
 
 ## WebSocket
 
 Connect to `/ws/user?token=<access_token>`. Keep one connection per session. Client types are `ping`, `arrow`, `mm_find`, and `mm_cancel`. Arrow messages carry live previews; score submission uses HTTP. A null arrow value clears a preview. A full `arrows` snapshot supports recovery.
 
-Server events cover challenge changes, match scores and completion, sudden death, rematches, matchmaking, and disconnects. Human `mm_matched` responses include persisted match settings and `challenge_id`. Bot fallback uses `is_bot=true` and remains a local browser simulation. See [realtime rules](DOCS/backend-logic.md#websocket-and-matchmaking).
+Server events cover challenge changes, match scores and completion, sudden death, rematches, matchmaking, and disconnects. Human `mm_matched` responses include persisted match settings and `challenge_id`. Bot fallback uses `is_bot=true` and remains a local browser simulation. See realtime rules (`DOCS/backend-logic.md`).
 
 `frontend/js/core/ws.js` maps socket messages to `EVENT_TYPES`. Frontend modules use `EventBus`. Server logs record socket actions and event types without tokens or payloads. Client API/socket logs redact sensitive values.
 
@@ -132,6 +134,6 @@ npm run check --prefix backend
 git diff --check
 ```
 
-Backend tests use Node.js `node:test` and real local HTTP/WebSocket listeners with isolated SQLite databases. They cover auth, reset links, profiles, challenge filters and guards, both scoring modes, sudden death, rematches, capacity, notifications, matchmaking, expiry, database adoption, restart recovery, production settings, rating, and achievements. Test files and remaining verification limits are in the [test map](DOCS/backend-tests.md).
+Backend tests use Node.js `node:test` and real local HTTP/WebSocket listeners with isolated SQLite databases. They cover auth, reset links, profiles, challenge filters and guards, both scoring modes, sudden death, rematches, capacity, notifications, matchmaking, expiry, database adoption, restart recovery, production settings, rating, and achievements. Test files and remaining verification limits are in the test map (`DOCS/backend-tests.md`).
 
 SMTP delivery, external TLS/proxy settings, and browser-specific native leave prompts require deployment or device verification. Do not record local databases, secrets, or tokens in Git. Never put secrets in frontend code.

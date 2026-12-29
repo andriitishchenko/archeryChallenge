@@ -70,7 +70,7 @@ git diff --check
 curl -fsS http://localhost:8000/health
 ```
 
-`npm start` applies and checks the database schema before the listener starts. See the [backend test map](DOCS/backend-tests.md) for regression scope.
+`npm start` applies and checks the database schema before the listener starts. See the backend test map (`DOCS/backend-tests.md`) for regression scope.
 
 Use browser automation when available for UI verification. If it is unavailable, use the health endpoint and targeted API checks, and state that UI verification was not run. Do not claim a feature is verified from static inspection alone.
 
