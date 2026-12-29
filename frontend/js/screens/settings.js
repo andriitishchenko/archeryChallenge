@@ -30,6 +30,22 @@ function refreshSettings() {
   if (p.country) document.getElementById('s-country').value = p.country;
 }
 
+// The page stays open when a session ends. The next user must not see or save
+// the data of the previous user.
+EventBus.on(EVENT_TYPES.APP_SESSION_CLEARED, () => {
+  for (const id of ['s-name', 's-age', 's-country', 'acc-email', 'acc-password']) {
+    const field = document.getElementById(id);
+    if (field) field.value = '';
+  }
+  for (const id of ['display-user-id', 'acc-display-email']) {
+    const label = document.getElementById(id);
+    if (label) label.textContent = id === 'display-user-id' ? '—' : '';
+  }
+  document.querySelectorAll('input[name="gender"]').forEach(r => { r.checked = false; });
+  document.querySelectorAll('#bow-type-chips .chip, #skill-level-chips .chip')
+    .forEach(c => c.classList.remove('active'));
+});
+
 function updateSettingsAccountSection() {
   const isGuest = !STATE.user || STATE.user.isGuest;
   document.getElementById('account-section-guest').classList.toggle('hidden', !isGuest);
@@ -65,14 +81,7 @@ async function saveSettings() {
 
   let storedOnServer = false;
   try {
-    const saved = await api('PUT', '/api/profile', {
-      name:        profile.name,
-      gender:      profile.gender,
-      age:         profile.age,
-      bow_type:    profile.bowType,
-      skill_level: profile.skillLevel,
-      country:     profile.country,
-    });
+    const saved = await api('PUT', '/api/profile', _localProfileToServer(profile));
     storedOnServer = Boolean(saved);
   } catch (error) {
     if (error.status !== 0) {

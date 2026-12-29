@@ -91,8 +91,9 @@ function _botResultSpread(ms) {
 
 function _botAveragePerArrow() {
   const scores = STATE.history
-    .filter(h => h.scoring !== 'sets' && Number.isFinite(Number(h.myScore)) && Number(h.myScore) > 0)
-    .map(h => Number(h.myScore) / (Number(h.arrowCount) || 18));
+    // A total without its arrow count cannot give an average.
+    .filter(h => h.scoring !== 'sets' && Number(h.arrowCount) > 0 && Number(h.myScore) > 0)
+    .map(h => Number(h.myScore) / Number(h.arrowCount));
   if (!scores.length) return null;
   return scores.reduce((sum, score) => sum + score, 0) / scores.length;
 }

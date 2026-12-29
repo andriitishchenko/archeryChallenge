@@ -21,6 +21,17 @@ function _serverProfileToLocal(p) {
   };
 }
 
+function _localProfileToServer(p) {
+  return {
+    name:        p.name,
+    gender:      p.gender,
+    age:         p.age,
+    bow_type:    p.bowType,
+    skill_level: p.skillLevel,
+    country:     p.country,
+  };
+}
+
 function showToast(msg, type = 'info') {
   const container = document.getElementById('toast-container');
   if (!container) return;

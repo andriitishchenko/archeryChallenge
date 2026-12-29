@@ -47,8 +47,17 @@ function _scheduleScoreSubmission(callback) {
 // A series that the server rejected needs new input first.
 EventBus.on(EVENT_TYPES.APP_MATCH_INPUT_READY, ({ matchId }) => {
   const ms = STATE.matchState;
-  if (ms?.id === matchId && !ms._inputRejected) _submitFilledInput(ms);
+  if (ms?.id === matchId) _resumeInput(ms);
 });
+
+function _resumeInput(ms) {
+  if (ms.isBot && ms._botShadow?.round === _botShadowRoundName(ms)
+      && ms._botShadow.arrows?.some(v => v != null)) {
+    if (ms.scoring === 'sets' && !ms._tiebreak) _showOppSetLive(ms.oppName, ms._botShadow.arrows);
+    else _showOpponentArrowIndicator(ms.oppName, ms._botShadow.arrows);
+  }
+  if (!ms._inputRejected) _submitFilledInput(ms);
+}
 
 function _submitFilledInput(ms) {
   // Only input of the current stage that the server has not accepted can be sent.
@@ -126,6 +135,8 @@ EventBus.on(EVENT_TYPES.APP_MATCH_SWITCHED, ({ matchState }) => {
   matchState._oppTotalArrows = [];
   matchState._oppSetArrows = [];
   renderMatchScene();
+  // A bot match has no status response that continues the input later.
+  if (matchState.isBot) _resumeInput(matchState);
 });
 
 EventBus.on(EVENT_TYPES.WS_OPP_ARROW, ({ matchId, arrow_index, value, arrows }) => {
@@ -308,8 +319,9 @@ function renderMatchScene() {
   _setNumpadDisabled(false);
   // match-status is shared by all match views. Clear the previous match's
   // waiting/submission message before the current match is rendered; the
-  // authoritative status refresh will set the new message afterwards.
-  _setStatus('');
+  // authoritative status refresh will set the new message afterwards. A challenge
+  // without an opponent has no status request, so its message is set here.
+  _setStatus(!ms.isBot && ms.id === ms.challengeId ? 'Waiting for opponent to join…' : '');
 
   document.getElementById('ch-my-name').textContent  = ms.myName;
   document.getElementById('ch-opp-name').textContent = ms.oppName;
@@ -527,7 +539,7 @@ function numInputSet(val) {
   const prevIdx = activeArrowIndex;
   arrowValues[activeArrowIndex] = val;
   ms.setArrowValues = [...arrowValues];
-  const next = arrowValues.findIndex((v, i) => i > activeArrowIndex && v === null);
+  const next = arrowValues.findIndex(v => v === null);
   activeArrowIndex = next === -1 ? maxIdx : next;
   refreshSetArrowCells();
   // Stream arrow to opponent (arrow_index is set-relative: 0, 1, 2)

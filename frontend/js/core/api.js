@@ -37,6 +37,13 @@ function _logApiRequest(method, path, body, headers, retry = false) {
  * Read requests can use cached state on network failure. Mutations report failure.
  */
 async function api(method, path, body = null, { skipAuth = false, allowOffline = false } = {}) {
+  const readOnly = ['GET', 'HEAD'].includes(method.toUpperCase());
+  // An offline guest has no token. Get one first. Without it the server would answer
+  // 401, and the app would treat the local session as invalid.
+  if (!skipAuth && typeof _isLocalGuest === 'function' && _isLocalGuest() && !await _connectLocalGuest()) {
+    if (readOnly || allowOffline) return null;
+    throw new ApiError('Could not connect. Try again.', 0);
+  }
   const sessionId = STATE.userId;
   const sessionIsCurrent = () => skipAuth || STATE.userId === sessionId;
   const hasBody = body !== null && body !== undefined;
@@ -48,7 +55,6 @@ async function api(method, path, body = null, { skipAuth = false, allowOffline =
 
   // Build fetch options — never send a body on GET/HEAD/DELETE
   const bodyless = ['GET', 'HEAD', 'DELETE'].includes(method.toUpperCase());
-  const readOnly = ['GET', 'HEAD'].includes(method.toUpperCase());
   const fetchOpts = (overrideHeaders) => ({
     method,
     headers: overrideHeaders || headers,

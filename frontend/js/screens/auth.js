@@ -30,6 +30,44 @@ async function handleGuest() {
   }
 }
 
+// ── Offline guest ────────────────────────────────────────────────────────────
+
+// A guest that started without a connection has only a local ID and no token.
+function _isLocalGuest() {
+  return Boolean(STATE.userId && STATE.user?.isGuest && !STATE.accessToken && !STATE.refreshToken);
+}
+
+let _localGuestPromise = null;
+
+/**
+ * Get a server identity for an offline guest. Keep the local profile, the bot
+ * matches, the drafts, and the history. Returns true when a token is available.
+ */
+async function _connectLocalGuest() {
+  if (!_isLocalGuest()) return Boolean(STATE.accessToken);
+  if (_localGuestPromise) return _localGuestPromise;
+  const localId = STATE.userId;
+  const work = (async () => {
+    try {
+      const data = await api('POST', '/api/guest', null, { skipAuth: true, allowOffline: true });
+      if (!data || STATE.userId !== localId || !_isLocalGuest()) return false;
+      STATE.userId = data.user_id;
+      _storeTokens(data.access_token, data.refresh_token);
+      localStorage.setItem('arrowmatch_userid', data.user_id);
+      const idLabel = document.getElementById('display-user-id');
+      if (idLabel) idLabel.textContent = data.user_id;
+    } catch { return false; }
+    if (STATE.profile) {
+      try { await api('PUT', '/api/profile', _localProfileToServer(STATE.profile)); }
+      catch (error) { console.warn('Could not store the local profile:', error.message); }
+    }
+    WS.connect();
+    return Boolean(STATE.accessToken);
+  })();
+  _localGuestPromise = work;
+  try { return await work; } finally { if (_localGuestPromise === work) _localGuestPromise = null; }
+}
+
 async function handleLogin() {
   const email = document.getElementById('login-email').value.trim();
   const pass  = document.getElementById('login-password').value;
@@ -106,17 +144,24 @@ async function handleCreateAccount() {
   if ([...pass].length < 8) { showToast('Password min 8 chars', 'error'); return; }
 
   try {
+    // Registration can keep the data of a guest only if the server knows the guest.
+    if (_isLocalGuest() && !await _connectLocalGuest()) {
+      showToast('Could not connect. Try again.', 'error');
+      return;
+    }
     const existingUserId = STATE.accessToken && STATE.userId ? STATE.userId : null;
     const data = await api('POST', '/api/auth/register',
       { email, password: pass, existing_user_id: existingUserId });
     if (!data) { showToast('Could not connect. Try again.', 'error'); return; }
     document.getElementById('acc-password').value = '';
-    if (STATE.userId !== data.user_id && typeof _clearSession === 'function') _clearSession();
+    const identityChanged = STATE.userId !== data.user_id;
+    if (identityChanged && typeof _clearSession === 'function') _clearSession();
     STATE.userId = data.user_id;
     STATE.user = { isGuest: false, email };
     _storeTokens(data.access_token, data.refresh_token);
     localStorage.setItem('arrowmatch_userid', data.user_id);
     localStorage.setItem('arrowmatch_user', JSON.stringify(STATE.user));
+    if (identityChanged) WS.connect();
     updateSettingsAccountSection();
     showToast('Account linked!', 'success');
   } catch (e) {

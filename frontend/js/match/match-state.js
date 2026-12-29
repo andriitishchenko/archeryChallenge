@@ -491,7 +491,10 @@ async function _fetchAndResolveMatch(matchId, scheduleRecovery = true) {
 function _hasBotRecoveryProgress(ms) {
   const hasValue = values => Array.isArray(values)
     && values.some(value => value !== null && value !== undefined);
-  return hasValue(ms?.arrowValues)
+  // Between two sets the input is empty, but the finished sets are progress.
+  return ms?.currentSet > 1 || ms?.setMyScore > 0 || ms?.setOppScore > 0
+    || Boolean(ms?._tiebreak || ms?._tiebreakRequired)
+    || hasValue(ms?.arrowValues)
     || hasValue(ms?.setArrowValues)
     || hasValue(ms?._botShadow?.playerArrows);
 }
@@ -516,10 +519,13 @@ async function restoreActiveMatchesFromServer() {
   if (!serverAvailable) serverChallenges = Array.isArray(STATE.myChallenges) ? STATE.myChallenges : [];
 
   const serverMatches = serverChallenges.filter(c => c.match_id && !c.rematch_pending);
+  // The server does not know the drafts that were saved on this device.
+  const drafts = serverAvailable && Array.isArray(STATE.myChallenges)
+    ? STATE.myChallenges.filter(c => c?.is_local) : [];
 
   STATE.activeMatches = {};
-  STATE.myChallenges  = serverChallenges;
-  localStorage.setItem('arrowmatch_my_challenges', JSON.stringify(serverChallenges));
+  STATE.myChallenges  = [...serverChallenges, ...drafts];
+  localStorage.setItem('arrowmatch_my_challenges', JSON.stringify(STATE.myChallenges));
 
   for (const ch of serverMatches) {
     const local = savedLocal[ch.match_id] || {};

@@ -11,6 +11,7 @@ function saveToHistory(ms) {
     oppName:  ms.oppName || 'Opponent',
     dist:     ms.dist,
     scoring:  ms.scoring,
+    arrowCount: ms.arrowCount ?? null,
     isBot:    ms.isBot === true,
     myScore:  ms.myFinalScore  || 0,
     oppScore: ms.oppFinalScore || 0,
@@ -26,7 +27,9 @@ function saveToHistory(ms) {
 let _historyRefreshSeq = 0;
 EventBus.on(EVENT_TYPES.APP_SESSION_CLEARED, () => { _historyRefreshSeq++; });
 async function refreshHistory() {
-  const seq = ++_historyRefreshSeq, identity = STATE.userId;
+  // A session change increases the sequence. The user ID is not enough: an offline
+  // guest gets a server ID during the first successful request.
+  const seq = ++_historyRefreshSeq;
   let serverAchievements = null;
   let serverRanking = null;
   try {
@@ -35,7 +38,7 @@ async function refreshHistory() {
       api('GET', '/api/achievements'),
       api('GET', '/api/ranking/me'),
     ]);
-    if (seq !== _historyRefreshSeq || identity !== STATE.userId) return;
+    if (seq !== _historyRefreshSeq) return;
     if (histData) {
       // Bot matches exist only on this device.
       const botMatches = STATE.history.filter(h => h.isBot);
@@ -45,6 +48,7 @@ async function refreshHistory() {
         oppName:         h.opponent_name,
         dist:            h.distance,
         scoring:         h.scoring,
+        arrowCount:      h.arrow_count ?? null,
         myScore:         h.my_score || 0,
         oppScore:        h.opponent_score || 0,
         tbMyArrow:       h.tiebreak_my_arrow  ?? null,
@@ -59,7 +63,7 @@ async function refreshHistory() {
     if (achData) serverAchievements = achData;
     if (rankingData) serverRanking = rankingData;
   } catch {}
-  if (seq !== _historyRefreshSeq || identity !== STATE.userId) return;
+  if (seq !== _historyRefreshSeq) return;
 
   renderStats(serverRanking);
   renderAchievements(serverAchievements);

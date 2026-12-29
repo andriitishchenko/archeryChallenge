@@ -306,13 +306,16 @@ function _applySetResult(result, targetMatchId) {
   const label   = winner === 'me'       ? `${myName} wins this set!`
                 : winner === 'opponent' ? `${oppName} wins this set`
                 :                         'Set drawn — 1 pt each';
-  showToast(`Set ${setNumber}: ${myName} ${result.my_set_total} – ${oppName} ${result.opp_set_total} — ${label}`,
+  // An answer to a late or repeated set has no opponent total. The live event
+  // already showed the result of that set.
+  const hasTotals = result.opp_set_total != null;
+  if (hasTotals) showToast(`Set ${setNumber}: ${myName} ${result.my_set_total} – ${oppName} ${result.opp_set_total} — ${label}`,
     winner === 'me' ? 'success' : 'info');
 
   if (isActive) {
     refreshSetScore();
-    _showOppSetArrows(result.opp_set_total, []);
-    if (!result.match_complete && !result.tiebreak_required) {
+    if (hasTotals) _showOppSetArrows(result.opp_set_total, []);
+    if (hasTotals && !result.match_complete && !result.tiebreak_required) {
       const youFirst = result.next_first_to_act === STATE.userId;
       const nextMsg  = youFirst ? 'You shoot first next set.' : `${oppName} shoots first next set.`;
       _setStatus(`Set ${setNumber}: ${myName} ${result.my_set_total} – ${oppName} ${result.opp_set_total} — ${label}  [${result.my_set_points}:${result.opp_set_points}]  ${nextMsg}`);

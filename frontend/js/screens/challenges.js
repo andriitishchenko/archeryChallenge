@@ -41,6 +41,28 @@ EventBus.on(EVENT_TYPES.APP_SESSION_CLEARED, () => {
   _matchmakingRequest++;
   _myChallengesRefreshSeq++;
   _challengeListRefreshSeq++;
+  _resetFindOpponent();
+  const invite  = document.getElementById('invite-msg');
+  const counter = document.getElementById('msg-chars');
+  if (invite) invite.value = '';
+  if (counter) counter.textContent = '0';
+});
+
+function _resetFindOpponent() {
+  const btn      = document.querySelector('.find-btn');
+  const statusEl = document.getElementById('find-status');
+  if (btn) { btn.disabled = false; btn.textContent = 'Find Opponent'; }
+  if (statusEl) statusEl.textContent = '';
+}
+
+// The server removes a search when its connection closes. Start it again after a
+// reconnect. The pause lets a match that was found before the disconnect arrive first.
+EventBus.on(EVENT_TYPES.WS_CONNECTED, () => {
+  if (!_matchmakingPending) return;
+  const request = _matchmakingRequest;
+  setTimeout(() => {
+    if (_matchmakingPending && request === _matchmakingRequest) _sendMatchmakingRequest();
+  }, 1000);
 });
 
 EventBus.on(EVENT_TYPES.WS_MM_STATUS, ({ message }) => {
@@ -120,6 +142,16 @@ function findOpponent() {
   const btn = document.querySelector('.find-btn');
   btn.disabled    = true;
   btn.textContent = 'Searching…';
+  _sendMatchmakingRequest();
+  setTimeout(() => {
+    if (request === _matchmakingRequest && _matchmakingPending && document.querySelector('.find-btn')?.disabled) {
+      _fallbackFindOpponent();
+    }
+  }, 15000);
+}
+
+function _sendMatchmakingRequest() {
+  if (!STATE.profile) return;
   connectMatchmaking({
     user_id:     STATE.userId,
     name:        STATE.profile.name,
@@ -129,11 +161,6 @@ function findOpponent() {
     skill_level: STATE.profile.skillLevel,
     country:     STATE.profile.country,
   });
-  setTimeout(() => {
-    if (request === _matchmakingRequest && _matchmakingPending && document.querySelector('.find-btn')?.disabled) {
-      _fallbackFindOpponent();
-    }
-  }, 15000);
 }
 
 function _fallbackFindOpponent() {
@@ -477,13 +504,19 @@ async function refreshMyChallenges() {
     activeMatches: STATE.activeMatches, currentMatchId: STATE.currentMatchId,
   });
 
-  if (challenges.length === 0) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">◈</div><p class="empty-text">No challenges yet. Create one!</p></div>`;
-    return;
-  }
-
-  container.innerHTML = challenges.map(_renderMyChCard).join('')
+  container.innerHTML = [..._activeBotMatches(challenges), ...challenges].map(_renderMyChCard).join('')
     || `<div class="empty-state"><div class="empty-icon">◈</div><p class="empty-text">No challenges yet. Create one!</p></div>`;
+}
+
+// Bot matches exist only on this device. Show them here, or a user with several
+// matches can open only the current one. Do not store them as challenges.
+function _activeBotMatches(challenges) {
+  return Object.values(STATE.activeMatches)
+    .filter(ms => ms.isBot && !ms.complete && !challenges.some(c => c.id === ms.challengeId))
+    .map(ms => ({
+      id: ms.challengeId, match_id: ms.id, opponent_name: ms.oppName, scoring: ms.scoring,
+      distance: ms.dist, arrow_count: ms.arrowCount, match_type: 'bot',
+    }));
 }
 
 function _renderMyChCard(ch) {

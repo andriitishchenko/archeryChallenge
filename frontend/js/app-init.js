@@ -16,12 +16,18 @@ function init() {
   _installNavigationGuard();
   restoreSession();
   setupInviteMessageCounter();
+  window.addEventListener('online', async () => {
+    if (!_isLocalGuest() || !await _connectLocalGuest()) return;
+    // Replace the offline example challenges with real ones.
+    if (STATE.currentScene === 'list-challenge') refreshChallengeList();
+  });
 }
 
 // ── Accidental navigation protection ─────────────────────────────────────────
 
 let _allowNavigation = false;
-let _navigationGuardState = null;
+let _allowNavigationTimer = null;
+let _navigationGuarded = false;   // the current history entry is the guard entry
 
 function _hasActiveMatchToProtect() {
   return Object.values(STATE.activeMatches).some(ms => ms && !ms.complete);
@@ -45,27 +51,39 @@ function _installNavigationGuard() {
     event.returnValue = '';
   });
 
-  // Add a same-URL sentinel so browser/device Back can be confirmed before
-  // the document is unloaded. Cancelling restores the sentinel; confirming
-  // consumes it and proceeds to the previous page.
-  _navigationGuardState = {
-    ...(window.history.state || {}),
-    arrowmatchNavigationGuard: true,
-  };
-  window.history.pushState(_navigationGuardState, '', window.location.href);
-  window.addEventListener('popstate', () => {
+  // An active match adds a same-URL history entry, so browser/device Back can be
+  // confirmed before the document is unloaded. Cancelling restores the entry;
+  // confirming proceeds to the previous page. A reload keeps the entry.
+  _navigationGuarded = Boolean(window.history.state?.arrowmatchNavigationGuard);
+  window.addEventListener('popstate', (event) => {
+    const leftGuard = _navigationGuarded;
+    _navigationGuarded = Boolean(event.state?.arrowmatchNavigationGuard);
     if (_allowNavigation) {
       _allowNavigation = false;
       return;
     }
-    if (!_hasActiveMatchToProtect()) return;
-    if (!_confirmLeavingActiveMatch()) {
-      window.history.pushState(_navigationGuardState, '', window.location.href);
-      return;
+    if (!leftGuard || _navigationGuarded) return;
+    if (_hasActiveMatchToProtect()) {
+      if (!_confirmLeavingActiveMatch()) { _syncNavigationGuard(); return; }
+      _allowNavigation = true;
+      // There can be no previous page. Then the page stays open and needs its guard again.
+      clearTimeout(_allowNavigationTimer);
+      _allowNavigationTimer = setTimeout(() => {
+        _allowNavigation = false;
+        _syncNavigationGuard();
+      }, 1000);
     }
-    _allowNavigation = true;
+    // The guard entry shows the same page. One Back press must leave it.
     window.history.back();
   });
+  _syncNavigationGuard();
+}
+
+function _syncNavigationGuard() {
+  if (_navigationGuarded || !_hasActiveMatchToProtect()) return;
+  _navigationGuarded = true;
+  window.history.pushState(
+    { ...(window.history.state || {}), arrowmatchNavigationGuard: true }, '', window.location.href);
 }
 
 // ── Navigation EventBus subscriptions ────────────────────────────────────────
@@ -73,11 +91,13 @@ function _installNavigationGuard() {
 function _registerNavigationSubscriptions() {
   EventBus.on(EVENT_TYPES.APP_MATCH_STARTED, ({ matchId, restored, background }) => {
     _updateResumeTab();
+    _syncNavigationGuard();
     if (!restored && !background) showScene('challenge');
   });
 
   EventBus.on(EVENT_TYPES.APP_ACTIVE_MATCHES_CHANGED, () => {
     _updateResumeTab();
+    _syncNavigationGuard();
   });
 
   EventBus.on(EVENT_TYPES.APP_SESSION_READY, () => {
@@ -262,9 +282,11 @@ async function restoreSession() {
     return;
   }
 
-  if (savedUserId && savedAccess) {
+  // A guest that started offline has no token yet. api() gets one when possible.
+  const localGuest = !savedAccess && !savedRefresh && safeParse(savedUser)?.isGuest === true;
+  if (savedUserId && (savedAccess || localGuest)) {
     STATE.userId       = savedUserId;
-    STATE.accessToken  = savedAccess;
+    STATE.accessToken  = savedAccess || null;
     STATE.refreshToken = savedRefresh || null;
     STATE.user         = safeParse(savedUser);
     STATE.profile      = safeParse(savedProfile);
