@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { backendDir, loadConfig } from "./config.js";
-import { openDatabase, decode, now } from "./db.js";
+import { openDatabase, decode, encode, enums, now } from "./db.js";
 import { migrate, verifySchema } from "./migrate.js";
 import { Domain } from "./domain.js";
 import { Realtime } from "./realtime.js";
@@ -24,6 +24,8 @@ import {
   acceptsToken,
 } from "./security.js";
 import { ranking, history, achievements } from "./stats.js";
+
+const DISTANCES = ["18m", "25m", "30m", "50m", "60m", "70m", "90m"];
 
 export async function createApplication({
   config = loadConfig(),
@@ -213,24 +215,33 @@ export async function createApplication({
       },
     },
   );
-  // Email transport runs after commit, so a slow SMTP server does not hold a database transaction.
-  app.post("/api/auth/forgot-password", async (req, res, next) => {
+  // The response does not wait for the account search or the email. Its time must
+  // not show if an account exists. The email leaves after the transaction commits.
+  let recovery = Promise.resolve();
+  const recover = async (email) => {
     try {
-      if (!c.PASSWORD_RESET_ENABLED) fail(503, "Password recovery is unavailable");
-      limiter.check(req.ip);
-      const body = parse(schemas.forgot, req.body);
       const reset = await db.transaction(async (tx) => {
         const user = await tx.get("SELECT * FROM users WHERE LOWER(email)=?", [
-          body.email.toLowerCase(),
+          email.toLowerCase(),
         ]);
         if (!user || user.is_guest || !user.hashed_password) return null;
         return { email: user.email, url: await createReset(tx, user, c) };
       });
       if (reset) await mailer(reset.email, reset.url, c);
+    } catch (error) {
+      console.error(`Password recovery failed: ${error.constructor.name}`);
+    }
+  };
+  app.post("/api/auth/forgot-password", async (req, res, next) => {
+    try {
+      if (!c.PASSWORD_RESET_ENABLED) fail(503, "Password recovery is unavailable");
+      limiter.check(req.ip);
+      const body = parse(schemas.forgot, req.body);
       res.json({
         message:
           "If an account exists for this email, a password reset link has been sent.",
       });
+      recovery = Promise.all([recovery, recover(body.email)]).then(() => {});
     } catch (error) {
       next(error);
     }
@@ -311,34 +322,36 @@ export async function createApplication({
   route("get", "/api/challenges", true, async ({ req, user, tx, d }) => {
     const limit = queryLimit(req, 50, 100),
       filters = new URLSearchParams(req.url.split("?")[1] || "");
-    const rows = (
-        await tx.all(
-          "SELECT * FROM challenges WHERE is_active=? AND is_private=? AND creator_id!=? ORDER BY created_at DESC",
-          [true, false, user.id],
-        )
-      ).map(decode),
-      result = [];
-    for (const ch of rows) {
-      const p = await d.profile(ch.creator_id);
-      if (!p) continue;
-      if (
-        [
-          ["skill", p.skill_level],
-          ["gender", p.gender],
-          ["bow", p.bow_type],
-          ["dist", ch.distance],
-        ].some(
-          ([key, value]) =>
-            filters.has(key) && !filters.getAll(key).includes(value),
-        )
-      )
-        continue;
-      if (filters.get("country") && filters.get("country") !== p.country)
-        continue;
-      result.push(await d.challengeOut(ch));
-      if (result.length >= limit) break;
+    const country = filters.get("country");
+    rejectNul(country);
+    const where = ["c.is_active=?", "c.is_private=?", "c.creator_id!=?"],
+      params = [true, false, user.id];
+    for (const [key, column, allowed] of [
+      ["skill", "skill_level", Object.values(enums.skill_level)],
+      ["gender", "gender", Object.values(enums.gender)],
+      ["bow", "bow_type", Object.values(enums.bow_type)],
+      ["dist", "distance", DISTANCES],
+    ]) {
+      if (!filters.has(key)) continue;
+      // PostgreSQL rejects an unknown enum label. An unknown value matches nothing.
+      const values = filters.getAll(key).filter((v) => allowed.includes(v));
+      if (!values.length) return [];
+      where.push(
+        `${key === "dist" ? "c" : "p"}.${column} IN (${values.map(() => "?")})`,
+      );
+      params.push(...values.map((v) => encode({ [column]: v })[column]));
     }
-    return limit ? result : [];
+    if (country) {
+      where.push("p.country=?");
+      params.push(country);
+    }
+    const rows = await tx.all(
+        `SELECT c.* FROM challenges c JOIN profiles p ON p.user_id=c.creator_id WHERE ${where.join(" AND ")} ORDER BY c.created_at DESC LIMIT ?`,
+        [...params, limit],
+      ),
+      result = [];
+    for (const row of rows) result.push(await d.challengeOut(decode(row)));
+    return result;
   });
   route("get", "/api/challenges/mine", true, async ({ user, tx, d }) => {
     const rows = await tx.all(
@@ -354,10 +367,7 @@ export async function createApplication({
     if (!(await d.profile(user.id)))
       fail(400, "Complete your profile before creating challenges");
     const body = parse(schemas.challenge, req.body);
-    if (
-      !["18m", "25m", "30m", "50m", "60m", "70m", "90m"].includes(body.distance)
-    )
-      fail(400, "Invalid distance");
+    if (!DISTANCES.includes(body.distance)) fail(400, "Invalid distance");
     if (
       body.scoring === "total" &&
       (body.arrow_count == null ||
@@ -380,6 +390,7 @@ export async function createApplication({
       if (deadline.getUTCFullYear() > 9999) fail(400, "Deadline is out of range");
       body.deadline = deadline.toISOString().replace("T", " ").replace("Z", "");
     }
+    await d.challengeCapacity(user.id);
     const ch = await d.newChallenge(user.id, {
         ...body,
         arrow_count: body.scoring === "total" ? body.arrow_count : null,
@@ -616,8 +627,10 @@ export async function createApplication({
       });
       return `http://${host}:${server.address().port}`;
     },
+    recoveryIdle: () => recovery,
     close: async () => {
       clearInterval(timer);
+      await recovery;
       await realtime.close();
       await new Promise((resolve, reject) =>
         server.close((e) =>

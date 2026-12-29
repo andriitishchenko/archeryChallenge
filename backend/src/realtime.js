@@ -4,6 +4,8 @@ import { tokenUser, acceptsToken } from "./security.js";
 import { validArrow, sanitizeFilters } from "./validation.js";
 import { Domain } from "./domain.js";
 const PING_INTERVAL_MS = 30000;
+// A token refresh or a short network change reconnects in this time.
+const DISCONNECT_GRACE_MS = 5000;
 const TRANSIENT_TYPES = new Set(["opp_arrow", "opponent_disconnected"]);
 export class Realtime {
   constructor(server, db, c) {
@@ -13,6 +15,8 @@ export class Realtime {
     this.pending = new Map();
     this.queue = new Map();
     this.timers = new Map();
+    this.absent = new Map();
+    this.disconnectGrace = c.WS_DISCONNECT_GRACE_MS ?? DISCONNECT_GRACE_MS;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
     // A phone can lose its network without a close frame. A socket that does not
     // answer one ping is closed, and later events go to the offline queue.
@@ -115,6 +119,7 @@ export class Realtime {
     // Register listeners before flushing any buffered client messages.
     const old = this.sockets.get(uid);
     this.sockets.set(uid, ws);
+    this.clearAbsent(uid);
     if (old && old !== ws) old.close(4000, "Session replaced");
     this.log("CONNECT", uid);
     for (const event of this.pending.get(uid) || []) this.send(ws, event, uid);
@@ -140,23 +145,36 @@ export class Realtime {
       this.sockets.delete(uid);
       this.leave(uid);
       this.log("DISCONNECT", uid);
-      this.db
-        .transaction(async (tx) =>
-          tx.all(
-            "SELECT m.id,p.user_id FROM matches m JOIN match_participants mine ON mine.match_id=m.id JOIN match_participants p ON p.match_id=m.id WHERE mine.user_id=? AND p.user_id!=? AND m.status='active'",
-            [uid, uid],
-          ),
-        )
-        .then((rows) => {
-          if (!this.sockets.has(uid))
-            for (const p of rows)
-              this.notify(p.user_id, {
-                type: "opponent_disconnected",
-                match_id: p.id,
-              });
-        })
-        .catch(() => {});
+      this.clearAbsent(uid);
+      const timer = setTimeout(() => {
+        this.absent.delete(uid);
+        this.notifyDisconnect(uid);
+      }, this.disconnectGrace);
+      timer.unref();
+      this.absent.set(uid, timer);
     });
+  }
+  clearAbsent(uid) {
+    clearTimeout(this.absent.get(uid));
+    this.absent.delete(uid);
+  }
+  notifyDisconnect(uid) {
+    this.db
+      .transaction(async (tx) =>
+        tx.all(
+          "SELECT m.id,p.user_id FROM matches m JOIN match_participants mine ON mine.match_id=m.id JOIN match_participants p ON p.match_id=m.id WHERE mine.user_id=? AND p.user_id!=? AND m.status='active'",
+          [uid, uid],
+        ),
+      )
+      .then((rows) => {
+        if (!this.sockets.has(uid))
+          for (const p of rows)
+            this.notify(p.user_id, {
+              type: "opponent_disconnected",
+              match_id: p.id,
+            });
+      })
+      .catch(() => {});
   }
   async message(ws, uid, raw, isBinary) {
     if (
@@ -385,6 +403,8 @@ export class Realtime {
     for (const uid of this.timers.keys()) this.leave(uid);
     for (const ws of this.wss.clients) ws.terminate();
     await new Promise((resolve) => this.wss.close(resolve));
+    // Closed sockets start these timers. The server is stopping.
+    for (const uid of [...this.absent.keys()]) this.clearAbsent(uid);
   }
 }
 export const quickSettings = (bow) =>

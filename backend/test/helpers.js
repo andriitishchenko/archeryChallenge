@@ -42,6 +42,7 @@ export async function fixture(t, extra = {}) {
       return true;
     },
   });
+  a.realtime.disconnectGrace = 50;
   const base = await a.listen(0);
   t.after(async () => {
     await a.close();
@@ -64,6 +65,8 @@ export async function fixture(t, extra = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = response.status === 204 ? null : await response.json();
+    // The server searches for the account and sends the email after the response.
+    if (path === "/api/auth/forgot-password") await a.recoveryIdle();
     assert.equal(
       response.status,
       status,

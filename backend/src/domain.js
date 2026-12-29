@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { decode, now } from "./db.js";
 import { fail } from "./validation.js";
+export const MAX_OPEN_CHALLENGES = 20;
 export class Domain {
   constructor(db, events = []) {
     this.db = db;
@@ -88,6 +89,17 @@ export class Domain {
       if (await this.atCapacity(uid, exclude))
         fail(409, "Active match limit reached: maximum 10 matches per user");
     }
+  }
+  async challengeCapacity(uid) {
+    const row = await this.db.get(
+      "SELECT COUNT(*) AS count FROM challenges WHERE creator_id=? AND is_active=? AND challenge_kind='normal'",
+      [uid, true],
+    );
+    if (Number(row.count) >= MAX_OPEN_CHALLENGES)
+      fail(
+        409,
+        `Open challenge limit reached: maximum ${MAX_OPEN_CHALLENGES} challenges per user`,
+      );
   }
   async newMatch(ch, ids, data = {}) {
     const m = await this.db.insert("matches", {
@@ -921,6 +933,8 @@ export class Domain {
   async rematch(id, uid, action) {
     let m = await this.match(id, uid);
     if (!action) {
+      // A shoot-off child has one arrow. Only its main match can have a rematch.
+      if (m.parent_match_id) fail(409, "Use the main match for a rematch");
       if (m.status !== "complete") fail(400, "Match is not complete yet");
       const [, opp] = this.pair(m, uid),
         c = m.challenge;

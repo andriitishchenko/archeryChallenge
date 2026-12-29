@@ -90,6 +90,7 @@ export async function history(domain, uid, limit) {
       opponent_name: await domain.name(opp.user_id, "Unknown"),
       distance: c?.distance || "—",
       scoring: c?.scoring || "total",
+      arrow_count: c?.arrow_count ?? null,
       my_score: p.final_score,
       opponent_score: opp.final_score,
       tiebreak_my_arrow:

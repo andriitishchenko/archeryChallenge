@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixture, series, socket } from "./helpers.js";
+import { fixture, series, socket, tick } from "./helpers.js";
+import { createApplication } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
 import { Domain } from "../src/domain.js";
 
 async function tiedTotal(f, m) {
@@ -419,4 +421,105 @@ test("scheduled deadlines must be in the future and malformed paths are client e
   await create(new Date(Date.now() - 1000).toISOString(), 400);
   await create(new Date(Date.now() + 60000).toISOString(), 200);
   await f.request("/api/challenges/%E0", { status: 400 });
+});
+
+test("forgot-password responds before the email leaves, and a mail failure stays inside", async (t) => {
+  let release;
+  const sent = [];
+  const app = await createApplication({
+    config: loadConfig({ APP_ENV: "test", DATABASE_URL: "sqlite:///:memory:" }),
+    background: false,
+    mailer: async (email) => {
+      sent.push(email);
+      await new Promise((resolve) => (release = resolve));
+      throw new Error("smtp");
+    },
+  });
+  const errors = t.mock.method(console, "error", () => {});
+  const base = await app.listen(0);
+  const post = (path, body) =>
+    fetch(base + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  await post("/api/auth/register", { email: "known@arrowmatch.com", password: "password1" });
+  // The mailer waits for release, so a response proves that the route does not wait for it.
+  const known = await post("/api/auth/forgot-password", { email: "known@arrowmatch.com" });
+  const unknown = await post("/api/auth/forgot-password", { email: "unknown@arrowmatch.com" });
+  assert.equal(known.status, 200);
+  assert.deepEqual(await known.json(), await unknown.json());
+  while (!release) await tick();
+  release();
+  await app.recoveryIdle();
+  assert.deepEqual(sent, ["known@arrowmatch.com"]);
+  assert.equal(errors.mock.callCount(), 1);
+  await app.close();
+});
+
+test("a user cannot have more than twenty open challenges", async (t) => {
+  const f = await fixture(t),
+    u = await f.guest(),
+    body = { match_type: "live", scoring: "total", distance: "30m", arrow_count: 3 },
+    create = (status = 200) =>
+      f.request("/api/challenges", { method: "POST", user: u, body, status });
+  let last;
+  for (let i = 0; i < 20; i++) last = await create();
+  await create(409);
+  await f.request(`/api/challenges/${last.id}`, { method: "DELETE", user: u, status: 204 });
+  await create();
+});
+
+test("challenge filters accept unknown values without an error", async (t) => {
+  const f = await fixture(t),
+    creator = await f.guest("Creator"),
+    u = await f.guest("Reader");
+  await f.request("/api/challenges", {
+    method: "POST",
+    user: creator,
+    body: { match_type: "live", scoring: "total", distance: "30m", arrow_count: 3 },
+  });
+  const count = async (query) =>
+    (await f.request(`/api/challenges?${query}`, { user: u })).length;
+  assert.equal(await count("skill=Expert"), 0);
+  assert.equal(await count("skill=Expert&skill=Skilled&dist=30m"), 1);
+  assert.equal(await count("country=Portugal"), 1);
+  assert.equal(await count("country=Spain"), 0);
+  assert.equal(await count("limit=0"), 0);
+  await f.request("/api/challenges?country=%00", { user: u, status: 422 });
+});
+
+test("a shoot-off child cannot have its own rematch", async (t) => {
+  const f = await fixture(t),
+    m = await f.match(),
+    score = (id, user, ...values) =>
+      f.request(`/api/matches/${id}/score`, { method: "POST", user, body: series(...values) });
+  await score(m.id, m.first, 9, 9, 9);
+  const child = (await score(m.id, m.second, 9, 9, 9)).tiebreak_match_id;
+  await score(child, m.first, 10);
+  await score(child, m.second, 9);
+  await f.request(`/api/matches/${child}/rematch`, { method: "POST", user: m.first, status: 409 });
+  await f.request(`/api/matches/${m.id}/rematch`, { method: "POST", user: m.first });
+});
+
+test("history returns the arrow count of a total match", async (t) => {
+  const f = await fixture(t),
+    m = await f.match();
+  await f.request(`/api/matches/${m.id}/forfeit`, { method: "POST", user: m.first });
+  assert.equal((await f.request("/api/history", { user: m.first }))[0].arrow_count, 3);
+});
+
+test("a short reconnect does not report a disconnect", async (t) => {
+  const f = await fixture(t),
+    m = await f.match();
+  f.realtime.disconnectGrace = 300;
+  const second = await socket(f, m.second);
+  let first = await socket(f, m.first);
+  first.close();
+  first = await socket(f, m.first);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.equal(second.messages.some((e) => e.type === "opponent_disconnected"), false);
+  first.close();
+  await second.next("opponent_disconnected");
+  second.close();
 });

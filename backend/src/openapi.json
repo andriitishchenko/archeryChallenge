@@ -2302,6 +2302,17 @@
             "type": "string",
             "title": "Scoring"
           },
+          "arrow_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrow Count"
+          },
           "my_score": {
             "anyOf": [
               {
@@ -2362,6 +2373,7 @@
           "opponent_name",
           "distance",
           "scoring",
+          "arrow_count",
           "my_score",
           "opponent_score",
           "tiebreak_my_arrow",
