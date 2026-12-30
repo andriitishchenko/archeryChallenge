@@ -85,12 +85,13 @@ button { cursor: pointer; border: none; background: none; }
 .support-btn:hover { background: rgba(232, 163, 40, 0.3); border-color: var(--accent); }
 .support-btn:active { transform: scale(0.96); }
 .support-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.support-btn svg { width: 20px; height: 20px; flex-shrink: 0; }
-.support-cup { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-.support-heart { fill: var(--red); }
+.support-btn svg { width: 24px; height: 18px; flex-shrink: 0; }
+.support-halo { fill: #fff; stroke: #fff; stroke-width: 5; stroke-linejoin: round; }
+.support-cup { fill: #fff; stroke: #202020; stroke-width: 2; stroke-linejoin: round; }
+.support-heart { fill: #ff5a16; }
 .support-btn span { display: none; }
 @media (min-width: 560px) {
-  .support-btn { width: auto; padding: 0 14px 0 11px; }
+  .support-btn { width: auto; padding: 0 14px; }
   .support-btn span { display: inline; }
 }
 /* Keep long titles on one line next to the Ko-fi link */
