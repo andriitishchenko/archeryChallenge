@@ -80,6 +80,25 @@ button { cursor: pointer; border: none; background: none; }
 .nav-btn:hover { background: var(--bg-raised); color: var(--text); }
 .nav-btn.hidden { visibility: hidden; }
 
+/* Ko-fi link: icon only on phones, icon and label on wider screens */
+.support-btn { width: 36px; height: 36px; flex-shrink: 0; border-radius: 18px; display: flex; align-items: center; justify-content: center; gap: 7px; background: var(--accent-glow); border: 1px solid var(--accent-dim); color: var(--accent); font-size: 13px; font-weight: 600; transition: background 0.15s, border-color 0.15s, transform 0.15s; }
+.support-btn:hover { background: rgba(232, 163, 40, 0.3); border-color: var(--accent); }
+.support-btn:active { transform: scale(0.96); }
+.support-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.support-btn svg { width: 20px; height: 20px; flex-shrink: 0; }
+.support-cup { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.support-heart { fill: var(--red); }
+.support-btn span { display: none; }
+@media (min-width: 560px) {
+  .support-btn { width: auto; padding: 0 14px 0 11px; }
+  .support-btn span { display: inline; }
+}
+/* Keep long titles on one line next to the Ko-fi link */
+@media (max-width: 410px) {
+  .logo-sm, #nav-title { font-size: 11px; }
+  #nav-title { letter-spacing: 0.04em; }
+}
+
 /* ==================== SCENES ==================== */
 .scene {
   position: absolute; inset: 0;
